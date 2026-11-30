@@ -96,4 +96,15 @@ describe('sitemap.md: caching', () => {
 
     expect(headers['Cache-Control']).toBe('public, max-age=3600')
   })
+
+  it('is not cached while its URLs come from the request origin', async () => {
+    setRuntimeConfig({
+      agentDiscovery: { siteUrl: '', siteName: 'Example', rawPrefix: '/raw', routes: [{ path: '/**' }], excludePrefixes: [], sitemapSections: { expand: [], labels: {} } }
+    })
+    const request = { path: '/sitemap.md', node: { req: { url: '/sitemap.md', headers: { host: 'preview.example.com' } } } } as unknown as H3Event
+    const { body, headers } = await sitemapMarkdown(request)
+
+    expect(body).toContain('http://preview.example.com/')
+    expect(headers['Cache-Control']).toBe('no-cache')
+  })
 })
