@@ -1,7 +1,7 @@
 import { resolve } from 'pathe'
 import { readFile, writeFile } from 'node:fs/promises'
 import { useLogger } from '@nuxt/kit'
-import { compilePattern, encodeAgentRoute, formatLinkHeader, isNegotiablePath, isRawPath, matchRoute, patternsOverlap, rawDestination, ruleCoversPattern, MARKDOWN_VARY } from '../runtime/shared/negotiation'
+import { compilePattern, encodeAgentRoute, formatLinkHeader, isNegotiablePath, isRawPath, matchRoute, patternsOverlap, rawDestination, ruleCoversPattern, staticPrefix, MARKDOWN_VARY } from '../runtime/shared/negotiation'
 import { appBase } from '../runtime/shared/paths'
 import type { NegotiationConfig } from '../runtime/shared/types'
 
@@ -35,6 +35,7 @@ export interface VercelRoute {
   methods?: string[]
   check?: boolean
   continue?: boolean
+  caseSensitive?: boolean
 }
 
 /** Opens a routing phase: every route after it in the table runs in that phase only. */
@@ -60,16 +61,22 @@ const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\
 const escapeEncoded = (path: string) => escapeRegExp(encodeAgentRoute(path))
 
 /**
+ * A literal matched in any case, letter by letter, for the `has` and
+ * `missing` values: only `src` documents `caseSensitive`.
+ */
+const caseless = (value: string) => escapeRegExp(value).replace(/[a-z]/gi, letter => `[${letter.toLowerCase()}${letter.toUpperCase()}]`)
+
+/**
  * `Accept` values that refuse markdown with `q=0`, used as a `missing` matcher
  * because a regex over the raw header cannot express "markdown, but not at
  * q=0". `[qQ]` since only `src` documents `caseSensitive`, `(\.0+)?` to keep a
  * real `q=0.05` out, and the space before the boundary since RFC 9110 allows
  * one around a list separator.
  */
-const REFUSES_MARKDOWN = String.raw`.*text/markdown\s*;\s*[qQ]=0(\.0+)?(\s*[;,].*)?`
+const REFUSES_MARKDOWN = String.raw`.*${caseless('text/markdown')}\s*;\s*[qQ]=0(\.0+)?(\s*[;,].*)?`
 
 /** A media range half: a non-empty RFC 9110 token, which `*` is one of. */
-const TOKEN = String.raw`[a-z0-9!#$%&'*+.^_|~-]+`
+const TOKEN = String.raw`[a-zA-Z0-9!#$%&'*+.^_|~-]+`
 
 /**
  * `Accept` values leaving a negotiated page something to serve, as the
@@ -78,7 +85,7 @@ const TOKEN = String.raw`[a-z0-9!#$%&'*+.^_|~-]+`
  * substring matches inside a parameter value too. It ranks no q-values, so a
  * range refused with `q=0` reads as offered and the edge serves the page.
  */
-const ACCEPTS_A_REPRESENTATION = String.raw`(([^"]|"[^"]*")*,)?\s*(text/(html|markdown|\*)|\*/\*)\s*([;,].*)?`
+const ACCEPTS_A_REPRESENTATION = String.raw`(([^"]|"[^"]*")*,)?\s*(${caseless('text/')}(${caseless('html')}|${caseless('markdown')}|\*)|\*/\*)\s*([;,].*)?`
 
 /**
  * An `Accept` carrying at least one media range. Both halves have to be there:
@@ -92,9 +99,14 @@ const ANY_MEDIA_RANGE = String.raw`(.*,)?\s*${TOKEN}/${TOKEN}\s*([;,].*)?`
  * Case-folded letter by letter because only `src` documents `caseSensitive`.
  */
 function agentUserAgentPattern(config: NegotiationConfig): string {
-  const fold = (value: string) => value.replace(/[a-z]/gi, letter => `[${letter.toLowerCase()}${letter.toUpperCase()}]`)
-  return `.*(${config.userAgents.map(agent => fold(escapeRegExp(agent))).join('|')}).*`
+  return `.*(${config.userAgents.map(caseless).join('|')}).*`
 }
+
+/**
+ * Vercel matches `src` without regard to case unless told otherwise, while the
+ * runtime patterns are case-sensitive, so `/DOCS/x` would negotiate at the edge only.
+ */
+const caseSensitive = (route: VercelRoute): VercelRoute => ({ ...route, caseSensitive: true })
 
 /** Pattern wildcards replaced by their capture references: `/docs/**` → `/docs/$1`. */
 function patternDest(pattern: string): string {
@@ -102,14 +114,22 @@ function patternDest(pattern: string): string {
   return pattern.replace(/\*\*|\*/g, () => `$${++capture}`)
 }
 
-/** Keeps the excluded prefixes out of a wildcard match, mirroring the runtime's exclusion check. */
+/**
+ * Keeps the excluded prefixes out of a wildcard match, mirroring `isExcluded`:
+ * a prefix ending in `/` covers the bare segment too, so `/api/` refuses `/api`.
+ */
 function excludeLookahead(config: NegotiationConfig): string {
-  const prefixes = [`${config.rawPrefix}/`, ...config.excludePrefixes].map(escapeEncoded)
+  const prefixes = [`${config.rawPrefix}/`, ...config.excludePrefixes].map(prefix => prefix.length > 1 && prefix.endsWith('/')
+    ? `${escapeEncoded(prefix.slice(0, -1))}(?:/|$)`
+    : escapeEncoded(prefix))
   return `(?!${prefixes.join('|')})`
 }
 
-/** The runtime's dotted-asset rule: a dot in the last segment means asset, `/docs/3.x/` stays negotiable. */
-const NO_DOTTED_LAST_SEGMENT = String.raw`(?!.*\.[^/]*$)`
+/**
+ * The runtime's dotted-asset rule: a dot in the last segment means asset,
+ * `/docs/3.x/` stays negotiable, and `/docs/x.md/` is a twin URL.
+ */
+const NO_DOTTED_LAST_SEGMENT = String.raw`(?!.*\.(?:[^/]*|md/)$)`
 
 /**
  * The alternatives of a lookahead, with the sources that differ only by a
@@ -176,7 +196,7 @@ function negotiatedRoute(src: string, dest: string, has: RouteMatcher[], cached:
 export function vercelMarkdownRoutes(config: NegotiationConfig): VercelRoute[] {
   // Anchored at a media-range boundary: a bare substring also matches inside a
   // parameter value, so `Accept: text/html;profile="text/markdown"` reads as markdown.
-  const acceptMarkdown = { type: 'header', key: 'accept', value: String.raw`(.*,)?\s*text/markdown\s*([;,].*)?` }
+  const acceptMarkdown = { type: 'header', key: 'accept', value: String.raw`(.*,)?\s*${caseless('text/markdown')}\s*([;,].*)?` }
   // Only on the `Accept` routes: a known agent gets markdown whatever its `Accept` says.
   const refusesMarkdown = [{ type: 'header', key: 'accept', value: REFUSES_MARKDOWN }]
   // An empty list has no matcher: `.*().*` matches every user agent there is.
@@ -211,10 +231,10 @@ export function vercelMarkdownRoutes(config: NegotiationConfig): VercelRoute[] {
   // one of these, so the pair has to carry `Vary` end to end.
   const twinSources = config.routes.flatMap((route) => {
     if (route.path.includes('*')) {
-      return [`${excluded}${compilePattern(encodeAgentRoute(route.path)).source.slice(1, -1)}\\.md`]
+      return [`${excluded}${compilePattern(encodeAgentRoute(route.path)).source.slice(1, -1)}\\.md/?`]
     }
     // `/` has no `.md` twin URL, matching the rewrite loop below.
-    return route.path === '/' ? [] : [`${escapeEncoded(route.path)}\\.md`]
+    return route.path === '/' ? [] : [`${escapeEncoded(route.path)}/?\\.md/?`]
   })
   // Keyed on the registered link, not on this module serving the route: a site
   // serving its own `/sitemap.md` through `discovery.links` needs the label too.
@@ -335,15 +355,50 @@ export function vercelMarkdownRoutes(config: NegotiationConfig): VercelRoute[] {
     return `(?!(?:${joinAlternatives(sources)})/?$)`
   }
 
+  // What the pair of a wildcard rule has to leave alone, as lookaheads on its
+  // `src`. A rule caches paths, not pages, so it can reach further than the
+  // patterns do: `/fr/**` over a site negotiating `/*/docs/**` covers
+  // `/fr/pricing`, which has no twin, and a 307 compiled from the rule alone
+  // sends every agent there to a 404. Its destination is also the one a
+  // wildcard pattern derives, which an exact pattern with a `raw` of its own
+  // does not share. `undefined` when nothing is left for the pair to answer.
+  const ruleGuards = (rule: string): string | undefined => {
+    const overlapping = config.routes.filter(route => patternsOverlap(rule, route.path))
+    // Answered by the 307 pair the loop over `config.routes` emits for them,
+    // where the runtime resolves them the same way: first match wins.
+    const exact = overlapping.filter(route => !route.path.includes('*') && patternCached(route.path) && matchRoute(config.routes, route.path) === route)
+    const wildcards = overlapping.filter(route => route.path.includes('*'))
+    if (!wildcards.length) {
+      return undefined
+    }
+    const own = exact.length ? `(?!(?:${exact.map(route => escapeEncoded(route.path)).join('|')})/?$)` : ''
+    // A pattern that is a plain prefix over the rule matches everything the
+    // rule does, the default `/**` most of all, and needs no lookahead.
+    const covered = wildcards.some((route) => {
+      const prefix = route.path.slice(0, -2)
+      return route.path.endsWith('**') && !prefix.includes('*') && staticPrefix(rule).startsWith(prefix)
+    })
+    if (covered) {
+      return own
+    }
+    // Non-capturing, so the rule's own groups keep their `$1`.
+    const sources = wildcards.map(route => compilePattern(encodeAgentRoute(route.path), { capture: false }).source.slice(1, -1))
+    return `${own}(?=(?:${sources.join('|')})$)`
+  }
+
   for (const rule of redirectedRules) {
     const wildcard = rule.includes('*')
     const matched = wildcard ? undefined : matchRoute(config.routes, rule)
+    const guards = wildcard ? ruleGuards(rule) : ''
+    if (guards === undefined) {
+      continue
+    }
 
     // The trailing slash is optional on the exact form for the same reason the
     // lookahead above spells it: what a rewrite refuses, a redirect has to
     // answer, or the one spelling neither side claims goes to the origin.
     const src = wildcard
-      ? `^${NO_DOTTED_LAST_SEGMENT}${excluded}${compilePattern(encodeAgentRoute(rule)).source.slice(1, -1)}$`
+      ? `^${NO_DOTTED_LAST_SEGMENT}${excluded}${guards}${compilePattern(encodeAgentRoute(rule)).source.slice(1, -1)}$`
       : `^${escapeEncoded(rule)}/?$`
     const dest = matched
       ? encodeAgentRoute(rawDestination(config, matched, rule))
@@ -370,8 +425,9 @@ export function vercelMarkdownRoutes(config: NegotiationConfig): VercelRoute[] {
     if (route.path.includes('*')) {
       const body = compilePattern(encodeAgentRoute(route.path)).source.slice(1, -1)
       const dest = `${encodeAgentRoute(config.rawPrefix)}${patternDest(encodeAgentRoute(route.path))}.md`
+      // The runtime reads the twin URL normalized, so a slash on either side of the suffix is the same twin.
       routes.push({
-        src: `^${excluded}${body}\\.md$`,
+        src: `^${excluded}${body}\\.md/?$`,
         dest,
         methods: METHODS
       })
@@ -379,7 +435,7 @@ export function vercelMarkdownRoutes(config: NegotiationConfig): VercelRoute[] {
     } else {
       const dest = encodeAgentRoute(rawDestination(config, route, route.path))
       if (route.path !== '/') {
-        routes.push({ src: `^${escapeEncoded(route.path)}\\.md$`, dest, methods: METHODS })
+        routes.push({ src: `^${escapeEncoded(route.path)}/?\\.md/?$`, dest, methods: METHODS })
       }
       // The same two guards as the wildcard branch: `/faq.html` reads as an asset
       // and `/mcp` sits behind an excluded prefix, both refused by the runtime.
@@ -387,7 +443,7 @@ export function vercelMarkdownRoutes(config: NegotiationConfig): VercelRoute[] {
     }
   }
 
-  return routes
+  return routes.map(caseSensitive)
 }
 
 /**
@@ -456,7 +512,7 @@ export function vercelTwinLinkRoutes(config: NegotiationConfig): VercelRoute[] {
     routes.push({ src: `^${escapeEncoded(entry.raw)}$`, headers: { Link: canonicalLink(entry.href) }, methods: METHODS, continue: true })
   }
 
-  return routes
+  return routes.map(caseSensitive)
 }
 
 /**
