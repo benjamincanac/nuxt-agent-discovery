@@ -719,6 +719,19 @@ describe('module setup: i18n homepages', () => {
   })
 })
 
+describe('module setup: inline error rendering', () => {
+  const hasPlugin = (nuxt: FakeNuxt) => (nuxt.options.nitro.plugins || []).some(plugin => String(plugin).includes('plugins/inline-errors'))
+
+  it('rewrites the error pages the renderer answers itself only when it does', async () => {
+    expect(hasPlugin(await runModule({}, {}, undefined, undefined, { experimental: { inlineErrorRendering: true } }))).toBe(true)
+    expect(hasPlugin(await runModule())).toBe(false)
+  })
+
+  it('leaves them alone with markdown errors off', async () => {
+    expect(hasPlugin(await runModule({ errors: false }, {}, undefined, undefined, { experimental: { inlineErrorRendering: true } }))).toBe(false)
+  })
+})
+
 describe('module setup: error handler ordering', () => {
   /** What `nitro:config` collected, resolved the way `resolveErrorOptions` does. */
   const resolveNitro = (nitroConfig: { errorHandler?: string | string[] }) => ({
