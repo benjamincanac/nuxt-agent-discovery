@@ -116,7 +116,7 @@ export default defineNuxtConfig({
 | `/.well-known/skills/index.json` and `/.well-known/skills/**` | at least one valid skill is found |
 | `/robots.txt` | `robots.aiPolicy`, and neither `@nuxtjs/robots` nor a static `public/robots.txt` |
 
-These routes answer `GET` and `HEAD` only, and any other method gets a 405 with `Allow: GET, HEAD`.
+Behind a server, these routes answer `GET` and `HEAD` only, and any other method gets a 405 with `Allow: GET, HEAD`. On a fully static build the host answers other methods.
 
 `/llms.txt` and `/llms-full.txt` belong to `nuxt-llms`; this module feeds them but never registers them.
 

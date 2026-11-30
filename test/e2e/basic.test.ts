@@ -1,4 +1,4 @@
-import { get } from 'node:http'
+import { request as httpRequest } from 'node:http'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { fetch, setup, url } from '@nuxt/test-utils/e2e'
@@ -11,14 +11,14 @@ import { describeSharedDocuments } from './shared'
  * every request, which is neither the navigation nor the bare non-browser
  * client the error rules are written against.
  */
-function request(path: string, headers: Record<string, string> = {}): Promise<{ status: number, headers: Record<string, string | string[] | undefined>, body: string }> {
+function request(path: string, headers: Record<string, string> = {}, method = 'GET'): Promise<{ status: number, headers: Record<string, string | string[] | undefined>, body: string }> {
   return new Promise((resolve, reject) => {
-    get(url(path), { headers }, (response) => {
+    httpRequest(url(path), { method, headers }, (response) => {
       let body = ''
       response.setEncoding('utf8')
       response.on('data', chunk => (body += chunk))
       response.on('end', () => resolve({ status: response.statusCode!, headers: response.headers, body }))
-    }).on('error', reject)
+    }).on('error', reject).end()
   })
 }
 
@@ -269,14 +269,11 @@ describe('methods on the document routes', () => {
   })
 
   it('renders the 405 through the error page like any other error', async () => {
-    const response = await fetch('/raw/docs/getting-started.md', {
-      method: 'POST',
-      headers: { 'Accept': BROWSER_ACCEPT, 'Sec-Fetch-Mode': 'navigate' }
-    })
+    const response = await request('/raw/docs/getting-started.md', { 'Accept': BROWSER_ACCEPT, 'Sec-Fetch-Mode': 'navigate' }, 'POST')
 
     expect(response.status).toBe(405)
-    expect(response.headers.get('content-type')).toContain('text/html')
-    expect(await response.text()).toContain('<!DOCTYPE html>')
+    expect(response.headers['content-type']).toContain('text/html')
+    expect(response.body).toContain('<!DOCTYPE html>')
   })
 
   it('still answers HEAD', async () => {
