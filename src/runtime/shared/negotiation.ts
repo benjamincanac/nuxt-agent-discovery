@@ -75,6 +75,21 @@ export function isExcluded(pathname: string, config: Pick<NegotiationConfig, 'ex
   return config.excludePrefixes.some(prefix => excludedBy(prefix, pathname))
 }
 
+/** The framework's own paths under `/_`, which Nuxt, Nitro and Vercel answer with JSON. */
+const FRAMEWORK_PREFIXES = ['/_nuxt/', '/__nuxt', '/_nitro/', '/_vercel/']
+
+/**
+ * Whether an excluded path keeps the error it would get without the module.
+ * `/_` keeps every framework path out of negotiation, but an unknown URL under
+ * it, like an old `/_page` or a scanner's `/__probe`, is a page the site doesn't
+ * have. So under `/_` only the framework's own paths keep their JSON errors.
+ */
+function keepsDefaultError(pathname: string, config: Pick<NegotiationConfig, 'excludePrefixes'>): boolean {
+  return config.excludePrefixes.some(prefix => prefix === '/_'
+    ? FRAMEWORK_PREFIXES.some(framework => excludedBy(framework, pathname))
+    : excludedBy(prefix, pathname))
+}
+
 /* -------------------------------- patterns ------------------------------- */
 
 const REGEX_SPECIALS = /[.+?^${}()|[\]\\]/
@@ -540,7 +555,7 @@ export function prefersMarkdownError(config: NegotiationConfig, options: {
   }
 
   // The API and framework surfaces keep their JSON errors, `.md` or not.
-  if (isExcluded(pathname, config)) {
+  if (keepsDefaultError(pathname, config)) {
     return false
   }
 
