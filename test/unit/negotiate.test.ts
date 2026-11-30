@@ -134,6 +134,16 @@ describe('negotiate', () => {
     expect(calls.fetched).toBeUndefined()
   })
 
+  it('redirects a cached page asked for with its path percent-encoded', async () => {
+    // Nitro matches route rules on the decoded path, so the cache covers it too.
+    configure({ cachedRoutes: ['/docs/café'] })
+    const { calls, result } = run('/docs/caf%C3%A9', { headers: { accept: 'text/markdown' } })
+
+    await expect(result).resolves.toBe('redirected')
+    expect(calls.redirect).toEqual({ location: '/raw/docs/caf%C3%A9.md', status: 307 })
+    expect(calls.fetched).toBeUndefined()
+  })
+
   it('answers 406 when the site asked for it and neither representation is acceptable', async () => {
     configure({ notAcceptable: true })
     const { result } = run('/docs/guide', { headers: { accept: 'application/xml' } })

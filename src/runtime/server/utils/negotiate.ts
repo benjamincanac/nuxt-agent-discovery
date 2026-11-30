@@ -1,5 +1,5 @@
 import { getAgentBase, useAgentDiscoveryConfig } from './agent-discovery'
-import { isNegotiablePath, negotiatedRawPath, normalizePathname, notAcceptable, pageVary, prerenderTwin, ruleMatchesPath, MARKDOWN_VARY } from '../../shared/negotiation'
+import { decodeRequestPath, isNegotiablePath, negotiatedRawPath, normalizePathname, notAcceptable, pageVary, prerenderTwin, ruleMatchesPath, MARKDOWN_VARY } from '../../shared/negotiation'
 import type { AgentRequestEvent } from '../../shared/types'
 
 /**
@@ -80,7 +80,7 @@ export async function negotiate(adapter: NegotiationAdapter): Promise<unknown> {
   // An explicit `.md` URL has one variant, so its cache entry is safe.
   const pathname = normalizePathname(path)
   if (!import.meta.dev && !pathname.endsWith('.md')
-    && config.cachedRoutes.some(rule => ruleMatchesPath(rule, pathname))) {
+    && config.cachedRoutes.some(rule => ruleMatchesPath(rule, decodeRequestPath(pathname)))) {
     setHeader('Vary', MARKDOWN_VARY)
     // Reaching here means no CDN route answered, so this redirect is about to
     // enter the very cache it exists to avoid, stored under the path alone and

@@ -1061,6 +1061,8 @@ describe('module setup: prerendered pages', () => {
       { route: '/docs/caf%C3%A9', fileName: '/docs/caf%C3%A9/index.html', contentType: html },
       // A dotted directory is a page, its index file says so.
       { route: '/docs/3.x/', fileName: '/docs/3.x/index.html', contentType: html },
+      // An escaped `?` in a slug is part of the page, as the plugin reads it.
+      { route: '/docs/what%3F', fileName: '/docs/what%3F/index.html', contentType: html },
       // Not pages, or not written.
       { route: '/docs/guide/_payload.json', fileName: '/docs/guide/_payload.json', contentType: 'application/json' },
       { route: '/raw/docs/guide.md', fileName: '/raw/docs/guide.md', contentType: 'text/markdown; charset=utf-8' },
@@ -1068,7 +1070,7 @@ describe('module setup: prerendered pages', () => {
       { route: '/docs/skipped', fileName: '/docs/skipped/index.html', contentType: html, skip: true },
       // Written, but never negotiated.
       { route: '/admin/panel', fileName: '/admin/panel/index.html', contentType: html }
-    ], true)).toEqual(['/', '/docs/guide', '/docs/café', '/docs/3.x'])
+    ], true)).toEqual(['/', '/docs/guide', '/docs/café', '/docs/3.x', '/docs/what?'])
   })
 
   it('lists nothing where the CDN serves the files', async () => {

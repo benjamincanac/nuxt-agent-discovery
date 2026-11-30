@@ -131,17 +131,22 @@ export function matchRoute(routes: AgentRoute[], pathname: string): AgentRoute |
 }
 
 /**
- * The same for a path off the wire. Patterns are spelled decoded, so the path
- * is decoded first, with `decodeURI` keeping an encoded `/` as data.
+ * A pathname off the wire, decoded once the way Nitro's router reads it: every
+ * escape but `%2F`, so an encoded `/` stays data and `%3F` is a `?` in a slug.
+ * Pass it the pathname alone, the query already cut off.
  */
-function matchRequestRoute(routes: AgentRoute[], pathname: string): AgentRoute | undefined {
-  let decoded = pathname
+export function decodeRequestPath(pathname: string): string {
   try {
-    decoded = decodeURI(pathname)
+    return decodeURIComponent(pathname.replace(/%2F/gi, '%252F'))
   } catch {
-    // Malformed escape: match it as it came.
+    // Malformed escape: read it as it came.
+    return pathname
   }
-  return matchRoute(routes, decoded)
+}
+
+/** The same for a path off the wire. Patterns are spelled decoded, so the path is too. */
+function matchRequestRoute(routes: AgentRoute[], pathname: string): AgentRoute | undefined {
+  return matchRoute(routes, decodeRequestPath(pathname))
 }
 
 /** Everything before the first wildcard: `/docs/**` → `/docs/`, `/` → `/`. */

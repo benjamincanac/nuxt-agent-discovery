@@ -781,6 +781,14 @@ describe('matchRoute', () => {
     expect(negotiated('/a%2Fb/c')).toBeUndefined()
   })
 
+  it('matches an exact pattern holding a separator against its escaped request path', () => {
+    const exact = { ...config, routes: [{ path: '/guide/what?' }, { path: '/guide/a#b' }] }
+    expect(negotiatedRawPath(exact, '/guide/what%3F', { accept: 'text/markdown' })).toBe('/raw/guide/what%3F.md')
+    expect(negotiatedRawPath(exact, '/guide/a%23b', { accept: 'text/markdown' })).toBe('/raw/guide/a%23b.md')
+    // Decoded once: `%253F` is a literal `%3F`, not a `?`.
+    expect(negotiatedRawPath(exact, '/guide/what%253F', { accept: 'text/markdown' })).toBeUndefined()
+  })
+
   it('matches a configured path as written', () => {
     expect(matchRoute([{ path: '/blog/a%20b' }], '/blog/a%20b')).toEqual({ path: '/blog/a%20b' })
     expect(matchRoute([{ path: '/blog/a%20b' }], '/blog/a b')).toBeUndefined()

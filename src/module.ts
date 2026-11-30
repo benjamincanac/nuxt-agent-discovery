@@ -479,7 +479,8 @@ export default defineNuxtModule<ModuleOptions>({
           // An index file is a directory, so `/docs/3.x/index.html` is the page `/docs/3.x/`.
           const directory = page !== '/' && route.fileName.endsWith('/index.html')
           if (isNegotiablePath(config, directory ? `${page}/` : page)) {
-            prerenderedPages.add(normalizePathname(decodePath(page)))
+            // Cut first and decoded after, as the plugins read a request: `%3F` is part of a slug.
+            prerenderedPages.add(decodePath(normalizePathname(page)))
           }
         })
       })
