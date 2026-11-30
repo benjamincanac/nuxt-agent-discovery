@@ -4,7 +4,7 @@ import type { AgentListEntry, AgentRequestEvent, NegotiationConfig } from '../..
 import { getAgentBase, getAgentSiteUrl, useAgentDiscoveryConfig } from './agent-discovery'
 import { appendAgentResources, generatedIndexPage, getSourcePage } from './document'
 import { normalizeAgentEntries } from './pages'
-import { hasFileExtension, isExcluded, isHomepage, isRawPath, matchRoute, normalizeAgentRoute, normalizePathname, rawDestination, siteServesRaw } from '../../shared/negotiation'
+import { decodeRequestPath, hasFileExtension, isExcluded, isHomepage, isRawPath, matchRoute, normalizeAgentRoute, normalizePathname, rawDestination, siteServesRaw } from '../../shared/negotiation'
 
 type LlmsSection = {
   title: string
@@ -63,7 +63,9 @@ function toLocalUrl(href: string, domain: string): { pathname: string, suffix: s
 
 /** The page a raw twin stands for, so a curated link to `/raw/docs/a.md` counts as `/docs/a`. */
 function twinRoute(config: NegotiationConfig, pathname: string): string | undefined {
-  const exact = config.routes.find(route => route.raw === pathname && !route.path.includes('*'))
+  // `URL.pathname` is percent-encoded, the configured paths are not.
+  const decoded = decodeRequestPath(pathname)
+  const exact = config.routes.find(route => route.raw === decoded && !route.path.includes('*'))
   if (exact) {
     return exact.path
   }
@@ -75,7 +77,7 @@ function twinRoute(config: NegotiationConfig, pathname: string): string | undefi
   }
   // The `.md` suffix on a page URL, which negotiates to the same twin.
   const base = pathname.slice(0, -3)
-  return base.length > 1 && matchRoute(config.routes, base) ? normalizeAgentRoute(base) : undefined
+  return base.length > 1 && matchRoute(config.routes, decodeRequestPath(base)) ? normalizeAgentRoute(base) : undefined
 }
 
 /**
@@ -239,16 +241,21 @@ export function createLlmsBridge() {
         }
         const { pathname, suffix } = local
 
+        // A link already naming a twin stands for its page, so the twin is hinted
+        // like any other: it may be the only link the crawler gets to it.
+        const twin = twinRoute(config, pathname)
+        const page = twin ?? pathname
+
         // A same-origin link comes out absolute, since `llms.txt` is read detached
         // from the site. An excluded path has no raw twin to rewrite it to.
-        const route = (pathname === '/' || !hasFileExtension(pathname)) && !isExcluded(pathname, config)
-          ? matchRoute(config.routes, pathname)
+        const route = (twin || page === '/' || !hasFileExtension(page)) && !isExcluded(page, config)
+          ? matchRoute(config.routes, decodeRequestPath(page))
           : undefined
         if (!route) {
           return { ...link, href: withBase(pathname + suffix, domain) }
         }
 
-        const raw = rawDestination(config, route, pathname)
+        const raw = rawDestination(config, route, page)
         // Prerendering a twin the site serves with its own handler freezes live
         // data at build. The link still points there, the handler answers it.
         if (!siteServesRaw(config, raw)) {

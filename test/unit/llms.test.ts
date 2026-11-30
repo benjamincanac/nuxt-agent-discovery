@@ -88,6 +88,29 @@ describe('llms bridge: llms.txt', () => {
     expect(hrefs(options)).toEqual(['https://example.com/raw/docs/a.md'])
   })
 
+  it('counts a curated link to the `.md` URL of an encoded page as its page', async () => {
+    setRuntimeConfig({
+      app: { baseURL: '/' },
+      agentDiscovery: { siteUrl: 'https://example.com', siteName: 'Example', rawPrefix: '/raw', routes: [{ path: '/docs/café' }], excludePrefixes: ['/api/'], links: [] }
+    })
+    const options: LlmsOptions = { domain: 'https://example.com', sections: [{ title: 'Curated', links: [{ title: 'Café', href: 'https://example.com/docs/caf%C3%A9.md' }] }] }
+    await createLlmsBridge().generate(event, options)
+
+    expect(options.sections.map(section => section.title)).toEqual(['Curated'])
+  })
+
+  it('hints the crawler at the twin a curated link names, either spelling', async () => {
+    const bridge = createLlmsBridge()
+    const options: LlmsOptions = { domain: 'https://example.com', sections: [{ title: 'Curated', links: [
+      { title: 'A', href: 'https://example.com/raw/docs/a.md' },
+      { title: 'B', href: 'https://example.com/docs/b.md' }
+    ] }] }
+    await bridge.generate(event, options)
+
+    expect([...bridge.prerenderPaths]).toEqual(['/raw/docs/a.md', '/raw/docs/b.md'])
+    expect(hrefs(options)).toEqual(['https://example.com/raw/docs/a.md', 'https://example.com/raw/docs/b.md'])
+  })
+
   it('survives options with no sections', async () => {
     const options = { domain: 'https://example.com' } as LlmsOptions
     await createLlmsBridge().generate(event, options)
