@@ -373,6 +373,14 @@ describe('prefersMarkdownError', () => {
     expect(prefersMarkdownError(config, { path: '/_nuxt/x', accept: 'text/markdown' })).toBe(false)
   })
 
+  it('answers markdown on an unknown URL under `/_`', () => {
+    expect(prefersMarkdownError(config, { path: '/__probe-404', accept: 'text/markdown' })).toBe(true)
+    expect(prefersMarkdownError(config, { path: '/_old-page', accept: '*/*' })).toBe(true)
+    expect(prefersMarkdownError(config, { path: '/_nuxt/x', accept: 'text/markdown' })).toBe(false)
+    expect(prefersMarkdownError(config, { path: '/__nuxt_island/x', accept: 'text/markdown' })).toBe(false)
+    expect(prefersMarkdownError(config, { path: '/_nitro/tasks', accept: 'text/markdown' })).toBe(false)
+  })
+
   it('answers markdown on an explicit .md URL', () => {
     expect(prefersMarkdownError(config, { path: '/docs/foo.md', accept: 'text/html' })).toBe(true)
   })
