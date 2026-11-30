@@ -285,3 +285,55 @@ describe('Content v4 listing', () => {
     expect(entries?.find(entry => entry.route === '/en/essentials/components')?.title).toBe('Markdown Components')
   })
 })
+
+/**
+ * A v3 `data` collection holding Markdown. v4 tags its files with
+ * `meta.collectionType`, which the wrapper below stands in for.
+ */
+describe('Content v4 data collections', () => {
+  const root = mkdtempSync(join(tmpdir(), 'agent-discovery-content-v4-data-'))
+  const write = (path: string, body: string) => {
+    mkdirSync(dirname(join(root, path)), { recursive: true })
+    writeFileSync(join(root, path), body)
+  }
+  write('docs/index.md', '---\ntitle: Home\n---\n\n# Home\n')
+  write('docs/guide/install.md', '---\ntitle: Install\n---\n\n# Install\n')
+  write('authors/ada.md', '---\nname: Ada\n---\n\nAda bio.\n')
+
+  // What v4's `v3-file-meta` plugin leaves on every file of a collection.
+  type File = { meta: Record<string, unknown> }
+  const tag = <T extends File | null | undefined>(file: T, type: string): T => file ? { ...file, meta: { ...file.meta, collectionType: type } } : file
+  const docs = comarkContent('docs', { source: fs(join(root, 'docs')) })
+  const authors = comarkContent('authors', { source: fs(join(root, 'authors'), { prefix: '/authors' }) })
+  const hub = contentHub([docs, authors])
+  const types: [typeof docs | typeof authors, string][] = [[docs, 'page'], [authors, 'data']]
+  const tagged = {
+    navigation: () => hub.navigation(),
+    get: async (key: string) => {
+      for (const [instance, type] of types) {
+        const file = await instance.get(key)
+        if (file) {
+          return tag(file as File, type)
+        }
+      }
+      return null
+    },
+    instances: types.map(([instance, type]) => ({
+      name: instance.name,
+      list: async () => (await instance.list() as File[]).map(file => tag(file, type))
+    }))
+  }
+  const v4 = createContentSource(() => tagged as never)
+
+  it('lists no data file, with or without a selector', async () => {
+    expect((await v4.list!(undefined, event))?.map(entry => entry.route)).toEqual(['/', '/guide/install'])
+    expect(await v4.list!({ navigation: '/authors' }, event)).toBeNull()
+  })
+
+  it('serves no data file and keeps its folder out of the section titles', async () => {
+    expect(await v4.get('/authors/ada', event)).toBeNull()
+    expect(await v4.get('/guide/install', event)).toMatchObject({ title: 'Install' })
+    expect(await v4.sectionTitles!(event)).not.toHaveProperty('/authors')
+    expect(await v4.firstLeaf!('/authors', event)).toBeNull()
+  })
+})
