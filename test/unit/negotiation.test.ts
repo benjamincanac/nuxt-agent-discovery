@@ -19,6 +19,7 @@ import {
   normalizeAgentRoute,
   notAcceptable,
   normalizePathname,
+  pageVary,
   parseAccept,
   patternsOverlap,
   prefersMarkdownError,
@@ -27,6 +28,7 @@ import {
   ruleMatchesPath,
   staticPrefix
 } from '../../src/runtime/shared/negotiation'
+import { EXCLUDE_PREFIXES } from '../../src/defaults'
 import type { NegotiationConfig } from '../../src/runtime/shared/types'
 
 function createConfig(overrides: Partial<NegotiationConfig> = {}): NegotiationConfig {
@@ -39,7 +41,7 @@ function createConfig(overrides: Partial<NegotiationConfig> = {}): NegotiationCo
       { path: '/docs/**' }
     ],
     userAgents: ['ClaudeBot', 'GPTBot', 'curl/8.4'],
-    excludePrefixes: ['/_', '/api/', '/mcp', '/.well-known/'],
+    excludePrefixes: ['/_', '/api/', '/mcp/', '/.well-known/'],
     links: [],
     linkHeader: true,
     cachedRoutes: [],
@@ -282,6 +284,14 @@ describe('negotiatedRawPath: explicit .md twins', () => {
   it('ignores a twin whose base matches no route', () => {
     expect(negotiatedRawPath(config, '/blog/x.md')).toBeUndefined()
   })
+
+  // The CDN never captures a trailing slash, so `/docs/guide/.md` is the
+  // `/docs/guide` twin there, and `/docs/guide.md/` is still a twin URL.
+  it('reads a slash around the suffix the way the CDN does', () => {
+    expect(negotiatedRawPath(config, '/docs/guide/.md')).toBe('/raw/docs/guide.md')
+    expect(negotiatedRawPath(config, '/docs/guide.md/')).toBe('/raw/docs/guide.md')
+    expect(isNegotiablePath(config, '/docs/guide.md/')).toBe(false)
+  })
 })
 
 describe('negotiatedRawPath: exclusions', () => {
@@ -297,6 +307,24 @@ describe('negotiatedRawPath: exclusions', () => {
     expect(negotiatedRawPath(config, '/.well-known/api-catalog', { userAgent: CLAUDE_BOT })).toBeUndefined()
     expect(negotiatedRawPath(config, '/mcp', { userAgent: CLAUDE_BOT })).toBeUndefined()
   })
+
+  // A prefix ending in a slash names a whole segment: `/mcp/` keeps the MCP
+  // endpoint out without taking every page whose name starts with `mcp`.
+  it('reads a prefix ending in a slash as a whole segment', () => {
+    const site = createConfig({ routes: [{ path: '/' }, { path: '/**' }], excludePrefixes: EXCLUDE_PREFIXES })
+    for (const path of ['/mcp', '/mcp/', '/mcp/x', '/api', '/api/', '/api/x', '/_nuxt/x', '/.well-known', '/.well-known/api-catalog']) {
+      expect(negotiatedRawPath(site, path, { userAgent: CLAUDE_BOT }), path).toBeUndefined()
+    }
+    expect(negotiatedRawPath(site, '/mcp-guide', { userAgent: CLAUDE_BOT })).toBe('/raw/mcp-guide.md')
+    expect(negotiatedRawPath(site, '/mcp-toolkit/setup', { accept: 'text/markdown' })).toBe('/raw/mcp-toolkit/setup.md')
+    expect(negotiatedRawPath(site, '/apis', { userAgent: CLAUDE_BOT })).toBe('/raw/apis.md')
+  })
+
+  it('keeps a prefix without a trailing slash a plain string prefix', () => {
+    const site = createConfig({ routes: [{ path: '/**' }], excludePrefixes: ['/admin'] })
+    expect(negotiatedRawPath(site, '/admin', { userAgent: CLAUDE_BOT })).toBeUndefined()
+    expect(negotiatedRawPath(site, '/administrators', { userAgent: CLAUDE_BOT })).toBeUndefined()
+  })
 })
 
 describe('negotiatedRawPath: dotted paths', () => {
@@ -308,6 +336,25 @@ describe('negotiatedRawPath: dotted paths', () => {
   it('negotiates a mid-path dot', () => {
     expect(negotiatedRawPath(config, '/docs/3.x/guide', { userAgent: CLAUDE_BOT })).toBe('/raw/docs/3.x/guide.md')
     expect(negotiatedRawPath(config, '/docs/3.x/guide', { accept: 'text/markdown' })).toBe('/raw/docs/3.x/guide.md')
+  })
+
+  // A trailing slash names a directory, which no asset is, the way the CDN
+  // lookahead reads the raw request path.
+  it('negotiates a page under a pattern spelled with non-ASCII characters', () => {
+    const site = createConfig({ routes: [{ path: '/café/**' }, { path: '/x y/**' }] })
+    expect(negotiatedRawPath(site, '/caf%C3%A9/x', { userAgent: CLAUDE_BOT })).toBe('/raw/caf%C3%A9/x.md')
+    expect(negotiatedRawPath(site, '/caf%c3%a9/x', { userAgent: CLAUDE_BOT })).toBe('/raw/caf%c3%a9/x.md')
+    expect(negotiatedRawPath(site, '/x%20y/z', { accept: 'text/markdown' })).toBe('/raw/x%20y/z.md')
+    expect(negotiatedRawPath(site, '/caf%C3%A9/x.md')).toBe('/raw/caf%C3%A9/x.md')
+  })
+
+  it('negotiates a dotted last segment followed by a slash', () => {
+    expect(negotiatedRawPath(config, '/docs/3.x/', { userAgent: CLAUDE_BOT })).toBe('/raw/docs/3.x.md')
+    expect(negotiatedRawPath(config, '/docs/3.x/?ref=nav', { accept: 'text/markdown' })).toBe('/raw/docs/3.x.md')
+    expect(isNegotiablePath(config, '/docs/3.x/')).toBe(true)
+    expect(prefersMarkdownError(config, { path: '/docs/3.x/', accept: 'text/markdown' })).toBe(true)
+    expect(negotiatedRawPath(config, '/docs/3.x', { userAgent: CLAUDE_BOT })).toBeUndefined()
+    expect(negotiatedRawPath(config, '/docs/logo.png?next=/', { userAgent: CLAUDE_BOT })).toBeUndefined()
   })
 })
 
@@ -324,6 +371,14 @@ describe('prefersMarkdownError', () => {
   it('keeps JSON errors on excluded prefixes', () => {
     expect(prefersMarkdownError(config, { path: '/api/x', accept: 'text/markdown' })).toBe(false)
     expect(prefersMarkdownError(config, { path: '/_nuxt/x', accept: 'text/markdown' })).toBe(false)
+  })
+
+  it('answers markdown on an unknown URL under `/_`', () => {
+    expect(prefersMarkdownError(config, { path: '/__probe-404', accept: 'text/markdown' })).toBe(true)
+    expect(prefersMarkdownError(config, { path: '/_old-page', accept: '*/*' })).toBe(true)
+    expect(prefersMarkdownError(config, { path: '/_nuxt/x', accept: 'text/markdown' })).toBe(false)
+    expect(prefersMarkdownError(config, { path: '/__nuxt_island/x', accept: 'text/markdown' })).toBe(false)
+    expect(prefersMarkdownError(config, { path: '/_nitro/tasks', accept: 'text/markdown' })).toBe(false)
   })
 
   it('answers markdown on an explicit .md URL', () => {
@@ -722,6 +777,31 @@ describe('compilePattern', () => {
 })
 
 describe('matchRoute', () => {
+  // Patterns are written decoded while a request path arrives encoded, in
+  // whatever hex case the client chose.
+  it('matches a percent-encoded request path against a decoded pattern', () => {
+    const encoded = { ...config, routes: [{ path: '/café/**' }, { path: '/x y/**' }, { path: '/a/b/**' }] }
+    const negotiated = (path: string) => negotiatedRawPath(encoded, path, { accept: 'text/markdown' })
+    expect(negotiated('/caf%C3%A9/x')).toBe('/raw/caf%C3%A9/x.md')
+    expect(negotiated('/caf%c3%a9/x')).toBe('/raw/caf%c3%a9/x.md')
+    expect(negotiated('/x%20y/z')).toBe('/raw/x%20y/z.md')
+    // An encoded slash is data, not a segment boundary.
+    expect(negotiated('/a%2Fb/c')).toBeUndefined()
+  })
+
+  it('matches an exact pattern holding a separator against its escaped request path', () => {
+    const exact = { ...config, routes: [{ path: '/guide/what?' }, { path: '/guide/a#b' }] }
+    expect(negotiatedRawPath(exact, '/guide/what%3F', { accept: 'text/markdown' })).toBe('/raw/guide/what%3F.md')
+    expect(negotiatedRawPath(exact, '/guide/a%23b', { accept: 'text/markdown' })).toBe('/raw/guide/a%23b.md')
+    // Decoded once: `%253F` is a literal `%3F`, not a `?`.
+    expect(negotiatedRawPath(exact, '/guide/what%253F', { accept: 'text/markdown' })).toBeUndefined()
+  })
+
+  it('matches a configured path as written', () => {
+    expect(matchRoute([{ path: '/blog/a%20b' }], '/blog/a%20b')).toEqual({ path: '/blog/a%20b' })
+    expect(matchRoute([{ path: '/blog/a%20b' }], '/blog/a b')).toBeUndefined()
+  })
+
   it('requires at least one segment after **', () => {
     const routes = [{ path: '/docs/**' }]
     expect(matchRoute(routes, '/docs')).toBeUndefined()
@@ -781,6 +861,39 @@ describe('formatLinkHeader', () => {
   })
 })
 
+describe('pageVary', () => {
+  const cached = { cachedRoutes: ['/store/**', '/pricing'] }
+
+  it('names both headers where the server answers both halves from one URL', () => {
+    expect(pageVary(cached, '/store/catalog')).toBe('Accept, User-Agent')
+    expect(pageVary({ cachedRoutes: [] }, '/docs/guide')).toBe('Accept, User-Agent')
+  })
+
+  it('drops `User-Agent` on a cached page the CDN routes redirect', () => {
+    const vercel = { ...cached, cdnRoutes: true }
+
+    expect(pageVary(vercel, '/store/catalog')).toBe('Accept')
+    expect(pageVary(vercel, '/store/catalog/?page=2')).toBe('Accept')
+    expect(pageVary(vercel, '/store')).toBe('Accept')
+    expect(pageVary(vercel, '/pricing')).toBe('Accept')
+  })
+
+  it('matches a rule with a wildcard before its `**` whole, without its section root', () => {
+    const vercel = { cachedRoutes: ['/docs/*/private/**'], cdnRoutes: true }
+
+    expect(pageVary(vercel, '/docs/en/private/page')).toBe('Accept')
+    // No CDN redirect answers the root of such a rule, so both headers stay.
+    expect(pageVary(vercel, '/docs/en/private')).toBe('Accept, User-Agent')
+    expect(pageVary(vercel, '/docs/public')).toBe('Accept, User-Agent')
+  })
+
+  it('keeps both on the pages the CDN routes rewrite', () => {
+    // The function answers the markdown itself when the twin is not a static
+    // file, so the two halves still share a URL there.
+    expect(pageVary({ ...cached, cdnRoutes: true }, '/docs/guide')).toBe('Accept, User-Agent')
+  })
+})
+
 describe('MARKDOWN_VARY', () => {
   it('varies on Accept and User-Agent', () => {
     expect(MARKDOWN_VARY).toBe('Accept, User-Agent')
@@ -801,6 +914,12 @@ describe('patternsOverlap', () => {
     expect(patternsOverlap('/docs/**', '/docs/**')).toBe(true)
     expect(patternsOverlap('/docs/**', '/docs/*/api')).toBe(true)
     expect(patternsOverlap('/**', '/docs/**')).toBe(true)
+  })
+
+  it('compares a wildcard inside a segment from its parent', () => {
+    expect(patternsOverlap('/docs/v1/**', '/docs/v*/**')).toBe(true)
+    expect(patternsOverlap('/docs/v*/**', '/docs/v1/guide')).toBe(true)
+    expect(patternsOverlap('/blog/v*/**', '/docs/v1/**')).toBe(false)
   })
 
   it('is false for disjoint prefixes', () => {

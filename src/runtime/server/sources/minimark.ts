@@ -4,7 +4,8 @@ import type { DocNode } from './pipeline'
 /** The part of minimark's stringify state these handlers use. */
 interface MinimarkState {
   handlers: Record<string, MinimarkHandler | undefined>
-  context: { blockSeparator: string, format: string }
+  context: { blockSeparator: string, format: string, list?: boolean, order?: number | false, start?: number }
+  applyContext: (edit: Record<string, unknown>) => Record<string, unknown>
   one: (node: unknown, state: MinimarkState, parent?: DocNode) => string
 }
 
@@ -72,30 +73,79 @@ const code: MinimarkHandler = (node, state) => {
   const text = textContent(node)
   const longest = Math.max(0, ...(text.match(/`+/g) || []).map(run => run.length))
   const fence = '`'.repeat(longest + 1)
-  const padded = longest || /^ .* $/.test(text) ? ` ${text} ` : text
-  return `${fence}${padded}${fence}${mdcAttributes(state, language ? { lang: language, ...rest } : rest)}`
+  // The parser strips one space from each side unless the span is only spaces,
+  // so a span of spaces alone keeps no padding.
+  const pad = text.startsWith('`') || text.endsWith('`') || (text.startsWith(' ') && text.endsWith(' ') && /[^ ]/.test(text)) ? ' ' : ''
+  return `${fence}${pad}${text}${pad}${fence}${mdcAttributes(state, language ? { lang: language, ...rest } : rest)}`
 }
 
-/** minimark numbers every ordered list from 1. Renumbered from `start`, nested lists aside. */
-const ol: MinimarkHandler = (node, state, parent) => {
-  const markdown = state.handlers.ol!(node, state, parent)
-  const start = Number(node[1]?.start)
-  const indent = markdown.match(/^\n?( *)\d+\. /)?.[1]
-  if (!Number.isInteger(start) || start === 1 || indent === undefined) {
-    return markdown
+const BLOCK_TAGS = new Set(['blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'ol', 'p', 'pre', 'table', 'ul'])
+
+/** A block, or a component holding one, which the parser only reads as a block component. */
+function isBlock(node: unknown): node is DocNode {
+  if (!Array.isArray(node)) {
+    return false
   }
-  let number = start
-  return markdown.replace(new RegExp(`^${indent}\\d+\\. `, 'gm'), () => `${indent}${number++}. `)
+  const tag = String(node[0])
+  return BLOCK_TAGS.has(tag) || (!MINIMARK_TAGS.has(tag) && node.slice(2).some(child => Array.isArray(child) && BLOCK_TAGS.has(String(child[0]))))
+}
+
+/** minimark numbers every ordered list from 1. The items read `start` back from the context. */
+const ol: MinimarkHandler = (node, state, parent) => {
+  const start = Number(node[1]?.start)
+  const revert = state.applyContext({ start: Number.isInteger(start) ? start : 1 })
+  const markdown = state.handlers.ol!(node, state, parent)
+  state.applyContext(revert)
+  return markdown
 }
 
 /**
- * minimark indents a nested list by two spaces whatever the marker, which
- * nests it under `- ` but not under `1. `.
+ * minimark joins an item's children as they come, so a code block, a table or
+ * a nested list lands on the line of the text before it. Each block goes on
+ * lines of its own, indented under the marker so it stays in the item.
  */
-const li: MinimarkHandler = (node, state, parent) => {
-  const markdown = state.handlers.li!(node, state, parent)
-  const marker = markdown.match(/^\d+\. /)?.[0]
-  return marker ? markdown.replace(/\n(?=.)/g, `\n${' '.repeat(marker.length - 2)}`) : markdown
+const li: MinimarkHandler = (node, state) => {
+  const children = node.slice(2)
+  const order = state.context.order
+  const marker = order ? `${order + (state.context.start ?? 1) - 1}. ` : '- '
+  let prefix = marker
+  if (([] as unknown[]).concat(node[1]?.className || []).join(' ').includes('task-list-item')) {
+    const input = children[0]
+    if (Array.isArray(input) && input[0] === 'input') {
+      children.shift()
+      prefix += input[1]?.checked ? '[x] ' : '[ ] '
+    }
+  }
+
+  let body = ''
+  let text = ''
+  const push = (block: string, tight = false) => {
+    if (block) {
+      body += `${body && (tight ? '\n' : '\n\n')}${block}`
+    }
+  }
+  for (const child of children) {
+    if (!isBlock(child)) {
+      text += state.one(child, state, node)
+      continue
+    }
+    push(text.trim())
+    // No blank line where the source had none: the parser keeps the line break
+    // on the text, and a list right under it reads the same either way.
+    const tight = Boolean(text.trim()) && (text.endsWith('\n') || child[0] === 'ul' || child[0] === 'ol')
+    // Outside the list context, where minimark would indent a nested list itself.
+    const revert = state.applyContext({ list: false })
+    // Leading newlines only: a nested component's indentation is part of it.
+    push(state.one(child, state, node).replace(/^\n+/, '').trimEnd(), tight)
+    state.applyContext(revert)
+    text = ''
+  }
+  push(text.trim())
+
+  if (order) {
+    state.applyContext({ order: order + 1 })
+  }
+  return `${prefix}${body.replace(/\n(?=.)/g, `\n${' '.repeat(marker.length)}`)}\n`
 }
 
 /**
@@ -104,20 +154,72 @@ const li: MinimarkHandler = (node, state, parent) => {
  */
 const br: MinimarkHandler = () => '<br>'
 
-/** minimark drops every attribute but `src` and `alt`. */
-const img: MinimarkHandler = (node, state) => {
-  const { src, alt, title, ...rest } = node[1] || {}
-  return `![${alt ?? ''}](${src}${title ? ` "${title}"` : ''})${mdcAttributes(state, rest)}`
+function isBalanced(value: string, open: string, close: string, escapes: boolean): boolean {
+  let depth = 0
+  for (let index = 0; index < value.length; index++) {
+    if (escapes && value[index] === '\\') {
+      index++
+    } else if (value[index] === open) {
+      depth++
+    } else if (value[index] === close && --depth < 0) {
+      return false
+    }
+  }
+  return depth === 0
 }
 
-const BLOCK_TAGS = new Set(['blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'ol', 'p', 'pre', 'table', 'ul'])
-
 /**
- * A GFM table. minimark writes an HTML table indented under its blank lines,
- * so every row after the first blank line parses back as a code block. A cell
- * holding block content has no GFM form and is left to minimark.
+ * A link or image destination as comark writes one: a space or a control
+ * character percent-encoded, a stray parenthesis and a character reference
+ * escaped, so `/x y` does not end the destination early.
  */
-const table: MinimarkHandler = (node, state, parent) => {
+function linkDestination(url: unknown): string {
+  if (url === undefined || url === null || url === '') {
+    return '<>'
+  }
+  const value = String(url)
+  const escapeParens = !isBalanced(value, '(', ')', false)
+  let result = ''
+  for (let index = 0; index < value.length; index++) {
+    const char = value[index]!
+    const code = value.charCodeAt(index)
+    if (code <= 0x20 || code === 0x7F) {
+      result += `%${code.toString(16).toUpperCase().padStart(2, '0')}`
+    } else if (char === '\\' || char === '<' || char === '>' || (escapeParens && (char === '(' || char === ')')) || (char === '&' && /^&#?[a-z0-9]+;/i.test(value.slice(index, index + 34)))) {
+      result += `\\${char}`
+    } else {
+      result += char
+    }
+  }
+  return result
+}
+
+function linkTitle(title: unknown): string {
+  return ` "${String(title).replace(/["\\<&]/g, '\\$&')}"`
+}
+
+/** minimark drops every attribute but `src` and `alt`, and escapes neither. */
+const img: MinimarkHandler = (node, state) => {
+  const { src, alt, title, ...rest } = node[1] || {}
+  const text = String(alt ?? '')
+  const escapedAlt = isBalanced(text, '[', ']', true) ? text : text.replace(/(?<!\\)[[\]]/g, '\\$&')
+  return `![${escapedAlt}](${linkDestination(src)}${title ? linkTitle(title) : ''})${mdcAttributes(state, rest)}`
+}
+
+/** minimark writes the text and `href` alone, dropping the title and every attribute. */
+const a: MinimarkHandler = (node, state) => {
+  const { href, title, ...rest } = node[1] || {}
+  // The parser adds `rel="nofollow"` to every external link, so it is not the source's.
+  if (([] as unknown[]).concat(rest.rel ?? []).join(' ') === 'nofollow') {
+    delete rest.rel
+  }
+  return `[${phrasing(node, state)}](${linkDestination(href)}${title ? linkTitle(title) : ''})${mdcAttributes(state, rest)}`
+}
+
+const cells = (row: DocNode) => row.slice(2).filter((cell): cell is DocNode => Array.isArray(cell) && (cell[0] === 'th' || cell[0] === 'td'))
+
+/** A table's header and body rows, or `undefined` when it has no GFM form. */
+function gfmTable(node: DocNode): { header: DocNode, rows: DocNode[] } | undefined {
   const rows: DocNode[] = []
   for (const child of node.slice(2)) {
     if (Array.isArray(child) && child[0] === 'tr') {
@@ -126,12 +228,22 @@ const table: MinimarkHandler = (node, state, parent) => {
       rows.push(...child.slice(2).filter((row): row is DocNode => Array.isArray(row) && row[0] === 'tr'))
     }
   }
-  const cells = (row: DocNode) => row.slice(2).filter((cell): cell is DocNode => Array.isArray(cell) && (cell[0] === 'th' || cell[0] === 'td'))
   const header = rows[0] && cells(rows[0]).every(cell => cell[0] === 'th') ? rows.shift()! : undefined
   const blocky = (cell: DocNode) => cell.slice(2).some(child => Array.isArray(child) && BLOCK_TAGS.has(String(child[0])))
-  if (!header || [header, ...rows].some(row => cells(row).some(blocky))) {
+  return header && ![header, ...rows].some(row => cells(row).some(blocky)) ? { header, rows } : undefined
+}
+
+/**
+ * A GFM table. minimark writes an HTML table indented under its blank lines,
+ * so every row after the first blank line parses back as a code block. A cell
+ * holding block content has no GFM form and is left to minimark.
+ */
+const table: MinimarkHandler = (node, state, parent) => {
+  const gfm = gfmTable(node)
+  if (!gfm) {
     return state.handlers.html!(node, state, parent)
   }
+  const { header, rows } = gfm
 
   const line = (row: DocNode) => `| ${cells(row).map(cell => phrasing(cell, state).replace(/\n/g, ' ').replace(/\|/g, '\\|')).join(' | ')} |`
   const delimiter = cells(header).map((cell) => {
@@ -238,17 +350,33 @@ function slotName(node: DocNode, level: number): string | undefined {
   return keys[0]!.slice(7)
 }
 
+/** Whether a component sits in phrasing content. A list item holds its text bare, next to any block component under it. */
+function isInline(node: DocNode, parent?: DocNode): boolean {
+  return !!parent && (INLINE_PARENTS.has(parent[0]) || (holdsText(parent) && !isBlock(node)))
+}
+
+/** Read once per parent: `place` asks it for every child. */
+const textHolders = new WeakMap<DocNode, boolean>()
+function holdsText(node: DocNode): boolean {
+  let holds = textHolders.get(node)
+  if (holds === undefined) {
+    holds = node.slice(2).some(child => typeof child === 'string')
+    textHolders.set(node, holds)
+  }
+  return holds
+}
+
 /**
  * Walks the tree once up front. minimark 0.2 does not hand the parent down
  * from its own handlers, so a component inside a paragraph cannot tell from
  * its arguments that it has to stay inline.
  */
 function place(nodes: unknown[], placements: WeakMap<DocNode, Placement>, tags: Set<string>, parent?: DocNode, level = 0): void {
-  const inline = !!parent && (INLINE_PARENTS.has(parent[0]) || parent.slice(2).some(child => typeof child === 'string'))
   for (const node of nodes) {
     if (!Array.isArray(node)) {
       continue
     }
+    const inline = isInline(node as DocNode, parent)
     const tag = String(node[0])
     let childLevel = level
     if (!MINIMARK_TAGS.has(tag)) {
@@ -274,7 +402,7 @@ function place(nodes: unknown[], placements: WeakMap<DocNode, Placement>, tags: 
  * one line. There is no narrower hook: its component handler is not exported.
  */
 export function minimarkHandlers(nodes: DocNode[], format: string): Record<string, MinimarkHandler> {
-  const handlers: Record<string, MinimarkHandler> = Object.assign(Object.create(null), { br, code, del, em, img, li, ol, pre, strong, table })
+  const handlers: Record<string, MinimarkHandler> = Object.assign(Object.create(null), { a, br, code, del, em, img, li, ol, pre, strong, table })
   if (format !== 'markdown/mdc') {
     return handlers
   }
@@ -329,4 +457,106 @@ export function minimarkHandlers(nodes: DocNode[], format: string): Record<strin
     handlers[tag] = component
   }
   return handlers
+}
+
+/*
+ * Text escaping. minimark 0.2 writes a text node as it is, so a literal the
+ * source escaped (`\# hash`, `\*not em\*`, `&lt;b&gt;`) comes back as the
+ * syntax it was escaped from. The rules are comark's own, so both adapters
+ * write the same bytes: only what would parse back differently is escaped.
+ */
+
+const INLINE_SYNTAX = /[\\`*_<&~[\]{:]/g
+const ALPHANUMERIC = /^[a-z0-9]$/i
+/** Characters after which `:name` opens an inline component. */
+const COMPONENT_COLON_PREV = new Set([' ', '\t', '\n', '*', '_', '[', ']', '}', ')', '>'])
+const OPEN_TAG_START = /<\/?[a-z][a-z0-9-]*[\s/]/iy
+
+function escapeInline(text: string): string {
+  return text.replace(INLINE_SYNTAX, (char: string, offset: number) => {
+    const prev = text[offset - 1]
+    const next = text[offset + 1]
+    switch (char) {
+      // Intraword, an underscore cannot open or close emphasis.
+      case '_':
+        return prev && next && ALPHANUMERIC.test(prev) && ALPHANUMERIC.test(next) ? char : `\\${char}`
+      case '<':
+        if (!next || !/[a-z!?/]/i.test(next)) {
+          return char
+        }
+        // With no `>` after it, only an opening tag name still reads as HTML.
+        OPEN_TAG_START.lastIndex = offset
+        return text.includes('>', offset + 1) || OPEN_TAG_START.test(text) ? `\\${char}` : char
+      case '&':
+        return /^&#?[a-z0-9]+;/i.test(text.slice(offset)) ? `\\${char}` : char
+      case ':':
+        return (prev === undefined || COMPONENT_COLON_PREV.has(prev)) && next !== undefined && /[a-z$]/i.test(next) ? `\\${char}` : char
+      case '{':
+        return prev !== '{' && prev !== '$' && /^\{[ \t]{0,3}[.#:a-z_]/i.test(text.slice(offset, offset + 6)) ? `\\${char}` : char
+      default:
+        return `\\${char}`
+    }
+  })
+}
+
+/** A line opening with what would parse as a block: a heading, a quote, a list item, a setext underline, a component. */
+function escapeLineStart(line: string): string {
+  const ordered = /^(\d{1,9})[.)](?:[ \t]|$)/.exec(line)
+  if (ordered) {
+    return `${ordered[1]}\\${line.slice(ordered[1]!.length)}`
+  }
+  return /^#{1,6}(?:[ \t]|$)/.test(line) || /^-(?:[ \t-]|$)/.test(line) || /^\+(?:[ \t]|$)/.test(line) || /^=+[ \t]*$/.test(line) || line[0] === '>' || line[0] === ':'
+    ? `\\${line}`
+    : line
+}
+
+function escapeTextNode(text: string, atLineStart: boolean): string {
+  const escaped = escapeInline(text)
+  if (!atLineStart && !escaped.includes('\n')) {
+    return escaped
+  }
+  return escaped.split('\n').map((line, index) => index > 0 || atLineStart ? escapeLineStart(line) : line).join('\n')
+}
+
+/** Subtrees written verbatim, where an escape would show. */
+const VERBATIM_TAGS = new Set(['code', 'pre', 'script', 'style'])
+
+/** Whether a node's first text child starts a line of the output. */
+function startsLine(node: DocNode | undefined, parent: DocNode | undefined): boolean {
+  if (!node) {
+    return true
+  }
+  const tag = String(node[0])
+  if (tag === 'blockquote' || tag === 'li' || tag === 'p') {
+    return true
+  }
+  return !MINIMARK_TAGS.has(tag) && !isInline(node, parent)
+}
+
+/**
+ * Escapes every text node in place, before `minimark/stringify` runs: it has no
+ * handler for text. `container` is the root array or a node, whose children
+ * start at `offset`.
+ */
+export function escapeMinimarkText(container: unknown[], offset = 0, node?: DocNode, parent?: DocNode): void {
+  const lineStarts = startsLine(node, parent)
+  let atLineStart = lineStarts
+  for (let index = offset; index < container.length; index++) {
+    const child = container[index]
+    if (typeof child === 'string') {
+      container[index] = escapeTextNode(child, atLineStart)
+      atLineStart = lineStarts && child.endsWith('\n')
+      continue
+    }
+    if (!Array.isArray(child)) {
+      continue
+    }
+    const tag = String(child[0])
+    // A table with no GFM form goes out as HTML, where a backslash is literal.
+    if (!VERBATIM_TAGS.has(tag) && (tag !== 'table' || gfmTable(child as DocNode))) {
+      escapeMinimarkText(child, 2, child as DocNode, node)
+    }
+    // A task item's checkbox is written as part of the marker.
+    atLineStart = lineStarts && (isBlock(child) || (tag === 'input' && atLineStart))
+  }
 }

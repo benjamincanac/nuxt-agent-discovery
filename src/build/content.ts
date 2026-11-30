@@ -79,8 +79,9 @@ export async function resolveContentSource(nuxt: Nuxt, resolve: Resolver['resolv
 async function resolveComarkContentSource(nuxt: Nuxt, resolve: Resolver['resolve'], contentEntry: string): Promise<{ sourcePath: string, alias: Record<string, string> }> {
   let contentImport: string | undefined
   nuxt.hook('nitro:init', (nitro) => {
-    const imports = nitro.options.imports ? nitro.options.imports.imports : undefined
-    contentImport = imports?.find(entry => entry.name === 'content' && (!entry.as || entry.as === 'content'))?.from
+    // Nitro 3 types no `imports` option, though Kit's `addServerImports` sets it there too.
+    const { imports } = nitro.options as { imports?: false | { imports?: { name: string, as?: string, from: string }[] } }
+    contentImport = imports ? imports.imports?.find(entry => entry.name === 'content' && (!entry.as || entry.as === 'content'))?.from : undefined
   })
 
   const template = addServerTemplate({

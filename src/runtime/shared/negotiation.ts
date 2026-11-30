@@ -52,9 +52,42 @@ export function hasFileExtension(pathname: string): boolean {
   return segment.includes('.')
 }
 
-/** Plain prefix match, so `/_` covers `/_nuxt` and `/api/` covers `/api/x`. */
-export function isExcluded(pathname: string, config: NegotiationConfig): boolean {
-  return config.excludePrefixes.some(prefix => pathname.startsWith(prefix))
+/**
+ * The same test on a request path, read before the trailing slash is dropped:
+ * `/docs/3.x/` names a directory, which no asset is, as the CDN reads it too.
+ * `/docs/x.md/` stays a twin URL.
+ */
+function isAssetPath(path: string): boolean {
+  const pathname = (path || '/').split('?')[0]!.split('#')[0]!
+  return pathname.endsWith('/') ? pathname.endsWith('.md/') : hasFileExtension(pathname)
+}
+
+/**
+ * Whether an excluded prefix covers a pathname. A prefix ending in `/` names a
+ * whole segment, so `/api/` covers `/api` and `/api/x` but not `/apis`. Any
+ * other prefix is a plain string prefix, so `/_` covers `/_nuxt`.
+ */
+function excludedBy(prefix: string, pathname: string): boolean {
+  return pathname.startsWith(prefix) || (prefix.length > 1 && prefix.endsWith('/') && pathname === prefix.slice(0, -1))
+}
+
+export function isExcluded(pathname: string, config: Pick<NegotiationConfig, 'excludePrefixes'>): boolean {
+  return config.excludePrefixes.some(prefix => excludedBy(prefix, pathname))
+}
+
+/** The framework's own paths under `/_`, which Nuxt, Nitro and Vercel answer with JSON. */
+const FRAMEWORK_PREFIXES = ['/_nuxt/', '/__nuxt', '/_nitro/', '/_vercel/']
+
+/**
+ * Whether an excluded path keeps the error it would get without the module.
+ * `/_` keeps every framework path out of negotiation, but an unknown URL under
+ * it, like an old `/_page` or a scanner's `/__probe`, is a page the site doesn't
+ * have. So under `/_` only the framework's own paths keep their JSON errors.
+ */
+function keepsDefaultError(pathname: string, config: Pick<NegotiationConfig, 'excludePrefixes'>): boolean {
+  return config.excludePrefixes.some(prefix => prefix === '/_'
+    ? FRAMEWORK_PREFIXES.some(framework => excludedBy(framework, pathname))
+    : excludedBy(prefix, pathname))
 }
 
 /* -------------------------------- patterns ------------------------------- */
@@ -107,14 +140,42 @@ function patternRegExp(pattern: string): RegExp {
   return regexp
 }
 
-/** First route whose pattern matches the pathname, in declaration order. */
+/** First route whose pattern matches a decoded pathname, in declaration order. */
 export function matchRoute(routes: AgentRoute[], pathname: string): AgentRoute | undefined {
   return routes.find(route => patternRegExp(route.path).test(pathname))
+}
+
+/**
+ * A pathname off the wire, decoded once the way Nitro's router reads it: every
+ * escape but `%2F`, so an encoded `/` stays data and `%3F` is a `?` in a slug.
+ * Pass it the pathname alone, the query already cut off.
+ */
+export function decodeRequestPath(pathname: string): string {
+  try {
+    return decodeURIComponent(pathname.replace(/%2F/gi, '%252F'))
+  } catch {
+    // Malformed escape: read it as it came.
+    return pathname
+  }
+}
+
+/** The same for a path off the wire. Patterns are spelled decoded, so the path is too. */
+function matchRequestRoute(routes: AgentRoute[], pathname: string): AgentRoute | undefined {
+  return matchRoute(routes, decodeRequestPath(pathname))
 }
 
 /** Everything before the first wildcard: `/docs/**` → `/docs/`, `/` → `/`. */
 export function staticPrefix(pattern: string): string {
   return pattern.split('*')[0]!
+}
+
+/**
+ * The static prefix cut back to a segment boundary, so a wildcard inside a
+ * segment is compared from its parent: `/docs/v*` from `/docs/`.
+ */
+function segmentPrefix(pattern: string): string {
+  const prefix = staticPrefix(pattern)
+  return prefix === pattern || prefix.endsWith('/') ? prefix : prefix.slice(0, prefix.lastIndexOf('/') + 1)
 }
 
 function trimSlash(value: string): string {
@@ -131,8 +192,8 @@ function isUnder(path: string, prefix: string): boolean {
  * false negative lets two representations share one route rule cache entry.
  */
 export function patternsOverlap(a: string, b: string): boolean {
-  const left = trimSlash(staticPrefix(a))
-  const right = trimSlash(staticPrefix(b))
+  const left = trimSlash(segmentPrefix(a))
+  const right = trimSlash(segmentPrefix(b))
   if (!isUnder(left, right) && !isUnder(right, left)) {
     return false
   }
@@ -170,6 +231,28 @@ export function ruleCoversPattern(rule: string, pattern: string): boolean {
     return isUnder(trimSlash(staticPrefix(pattern)), trimSlash(staticPrefix(rule)))
   }
   return !pattern.includes('*') && ruleMatchesPath(rule, pattern)
+}
+
+/**
+ * `Vary` for the HTML half of a negotiated page. Behind CDN routes a cached
+ * page is redirected to its twin before the cache is read, so its HTML only
+ * reaches clients that get HTML. Vercel keys a function response on every
+ * header `Vary` names, the one set here and not the one its routes add, so
+ * `User-Agent` there stores a copy of the page per browser version. `Accept`
+ * is part of that key already. Everywhere else this server answers both
+ * halves from one URL and a cache in front of it needs both headers.
+ */
+export function pageVary(config: Pick<NegotiationConfig, 'cachedRoutes' | 'cdnRoutes'>, path: string): string {
+  const pathname = normalizePathname(path)
+  // `ruleMatchesPath` reads a rule with a wildcard before its `**` by its
+  // static prefix, which errs towards cached. Here that is the unsafe side, so
+  // such a rule is matched whole. Its section root stays out: the preset has
+  // no redirect for a root holding a wildcard, so that page still reaches the
+  // function for both halves.
+  const cached = (rule: string) => rule.endsWith('**') && rule.slice(0, -2).includes('*')
+    ? patternRegExp(rule).test(pathname)
+    : ruleMatchesPath(rule, pathname)
+  return config.cdnRoutes && config.cachedRoutes.some(cached) ? 'Accept' : MARKDOWN_VARY
 }
 
 /** The raw markdown destination for a page. `raw` is only honoured on exact patterns. */
@@ -295,11 +378,12 @@ export function negotiatedRawPath(config: NegotiationConfig, path: string, optio
   // An explicit `.md` twin is a markdown request whatever the headers say. Not
   // routed through `negotiableRoute`, which would read the suffix as an asset.
   if (pathname.endsWith('.md')) {
-    const base = pathname.slice(0, -3)
+    // `/docs/x/.md` is the `/docs/x` twin, as the CDN never captures the slash.
+    const base = normalizePathname(pathname.slice(0, -3))
     if (base.length <= 1) {
       return undefined
     }
-    const route = matchRoute(config.routes, base)
+    const route = matchRequestRoute(config.routes, base)
     return route ? rawDestination(config, route, base) : undefined
   }
 
@@ -307,7 +391,7 @@ export function negotiatedRawPath(config: NegotiationConfig, path: string, optio
     return undefined
   }
 
-  const route = negotiableRoute(config, pathname)
+  const route = negotiableRoute(config, path)
   return route ? rawDestination(config, route, pathname) : undefined
 }
 
@@ -319,7 +403,7 @@ export function negotiatedRawPath(config: NegotiationConfig, path: string, optio
  */
 export function prerenderTwin(config: NegotiationConfig, path: string): string | undefined {
   const pathname = normalizePathname(path)
-  const route = negotiableRoute(config, pathname)
+  const route = negotiableRoute(config, path)
   if (!route) {
     return undefined
   }
@@ -361,17 +445,18 @@ export function handlerRouteMatches(pattern: string, path: string): boolean {
  * The route a path negotiates through, whatever the client asked for.
  * `undefined` when the URL has a single representation.
  */
-function negotiableRoute(config: NegotiationConfig, pathname: string): AgentRoute | undefined {
+function negotiableRoute(config: NegotiationConfig, path: string): AgentRoute | undefined {
+  const pathname = normalizePathname(path)
   if (isRawPath(config, pathname)) {
     return undefined
   }
   if (isExcluded(pathname, config)) {
     return undefined
   }
-  if (hasFileExtension(pathname)) {
+  if (isAssetPath(path)) {
     return undefined
   }
-  return matchRoute(config.routes, pathname)
+  return matchRequestRoute(config.routes, pathname)
 }
 
 /** Whether a normalized pathname is the raw prefix itself or sits under it. */
@@ -385,7 +470,7 @@ export function isRawPath(config: Pick<NegotiationConfig, 'rawPrefix'>, pathname
  * the negative pattern that keeps the API surface and the assets out.
  */
 export function isNegotiablePath(config: NegotiationConfig, path: string): boolean {
-  return Boolean(negotiableRoute(config, normalizePathname(path)))
+  return Boolean(negotiableRoute(config, path))
 }
 
 /** The media types a negotiated page has, in the order the 406 body lists them. */
@@ -470,7 +555,7 @@ export function prefersMarkdownError(config: NegotiationConfig, options: {
   }
 
   // The API and framework surfaces keep their JSON errors, `.md` or not.
-  if (isExcluded(pathname, config)) {
+  if (keepsDefaultError(pathname, config)) {
     return false
   }
 
@@ -478,7 +563,7 @@ export function prefersMarkdownError(config: NegotiationConfig, options: {
     return true
   }
 
-  if (hasFileExtension(pathname)) {
+  if (isAssetPath(options.path)) {
     return false
   }
 
@@ -697,7 +782,7 @@ export function errorMarkdown(config: NegotiationConfig, options: { path: string
   const siteUrl = options.siteUrl.replace(/\/$/, '')
   // The pathname is attacker-chosen and lands in a code span of a document an
   // agent will act on, so drop anything that could close the span and smuggle
-  // markdown in. Newlines most of all: h3 has already decoded `%0A`.
+  // markdown in. Newlines most of all, since a host may hand the path over decoded.
   const pathname = normalizePathname(options.path).replace(/[`\\\r\n]+/g, '').slice(0, 200)
   // Server errors never surface their message.
   const statusMessage = status < 500
