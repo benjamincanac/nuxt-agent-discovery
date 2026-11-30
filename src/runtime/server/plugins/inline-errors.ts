@@ -22,10 +22,11 @@ export default definePlugin((nitroApp) => {
     return
   }
 
-  // The renderer reports the error it is about to render. A page answering a
-  // 404 status of its own has no error behind it and keeps its HTML.
-  nitroApp.hooks.hook('error', (_error, { event }) => {
-    if (event) {
+  // The renderer reports the error it is about to render, tagged `ssr`. A page
+  // answering a 404 status of its own, or an error reported from elsewhere,
+  // leaves no such report and the page keeps its HTML.
+  nitroApp.hooks.hook('error', (_error, { event, tags }) => {
+    if (event && tags?.includes('ssr')) {
       ((event as unknown as AgentWebRequestEvent).context as Record<string, unknown>)[RENDERED_ERROR] = true
     }
   })
