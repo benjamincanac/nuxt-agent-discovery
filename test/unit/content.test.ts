@@ -80,7 +80,8 @@ describe('resolveContentSource on v4', () => {
       { name: 'content', from: '/app/server/content' }
     ])
 
-    expect(source.sourcePath).toBe('#nuxt-agent-discovery/content-source')
+    expect(source.sourcePath).toBe('./runtime/server/sources/content-v4-entry')
+    expect(template.filename).toBe('#nuxt-agent-discovery/content-source')
     expect(source.alias).toEqual({ 'comark/render': '/node_modules/comark/render.mjs' })
     expect(template.getContents()).toBe([
       'import { content } from "/app/server/content"',

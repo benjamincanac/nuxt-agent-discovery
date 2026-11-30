@@ -75,6 +75,8 @@ export async function resolveContentSource(nuxt: Nuxt, resolve: Resolver['resolv
  * externalizes that file, and Node then cannot load the extension-less path v4
  * registers, nor the `#content/*` virtuals behind it. Named so it does not
  * start with `#agent-discovery`, which that alias would capture as a prefix.
+ * The source alias points at a runtime file re-exporting it, since Nitro 3
+ * resolves no alias to a virtual id.
  */
 async function resolveComarkContentSource(nuxt: Nuxt, resolve: Resolver['resolve'], contentEntry: string): Promise<{ sourcePath: string, alias: Record<string, string> }> {
   let contentImport: string | undefined
@@ -84,7 +86,7 @@ async function resolveComarkContentSource(nuxt: Nuxt, resolve: Resolver['resolve
     contentImport = imports ? imports.imports?.find(entry => entry.name === 'content' && (!entry.as || entry.as === 'content'))?.from : undefined
   })
 
-  const template = addServerTemplate({
+  addServerTemplate({
     filename: '#nuxt-agent-discovery/content-source',
     getContents: () => {
       // Thrown rather than falling back to no source: negotiation is already
@@ -103,7 +105,7 @@ async function resolveComarkContentSource(nuxt: Nuxt, resolve: Resolver['resolve
   // The same rule as `minimark/stringify` on v3: render with the comark that
   // parsed the tree, not whichever copy the package manager hoisted.
   const comarkRender = await tryResolveModule('comark/render', [contentEntry])
-  return { sourcePath: template.filename, alias: comarkRender ? { 'comark/render': comarkRender } : {} }
+  return { sourcePath: resolve('./runtime/server/sources/content-v4-entry'), alias: comarkRender ? { 'comark/render': comarkRender } : {} }
 }
 
 /**

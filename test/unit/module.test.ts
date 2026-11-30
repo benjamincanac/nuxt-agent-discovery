@@ -1148,7 +1148,7 @@ describe('module setup: content source', () => {
 
     const nuxt = await runModule({}, {}, undefined, undefined, { modulesDir: [modulesDir] })
 
-    expect(nuxt.options.nitro.alias?.['#agent-discovery/source']).toBe('#nuxt-agent-discovery/content-source')
+    expect(nuxt.options.nitro.alias?.['#agent-discovery/source']).toMatch(/sources[\\/]content-v4-entry$/)
     expect(nuxt.options.alias).not.toHaveProperty('#agent-discovery/source')
   })
 })
