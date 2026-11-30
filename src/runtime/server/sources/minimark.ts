@@ -352,7 +352,18 @@ function slotName(node: DocNode, level: number): string | undefined {
 
 /** Whether a component sits in phrasing content. A list item holds its text bare, next to any block component under it. */
 function isInline(node: DocNode, parent?: DocNode): boolean {
-  return !!parent && (INLINE_PARENTS.has(parent[0]) || (parent.slice(2).some(child => typeof child === 'string') && !isBlock(node)))
+  return !!parent && (INLINE_PARENTS.has(parent[0]) || (holdsText(parent) && !isBlock(node)))
+}
+
+/** Read once per parent: `place` asks it for every child. */
+const textHolders = new WeakMap<DocNode, boolean>()
+function holdsText(node: DocNode): boolean {
+  let holds = textHolders.get(node)
+  if (holds === undefined) {
+    holds = node.slice(2).some(child => typeof child === 'string')
+    textHolders.set(node, holds)
+  }
+  return holds
 }
 
 /**
