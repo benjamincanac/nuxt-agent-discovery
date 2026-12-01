@@ -47,7 +47,8 @@ function prune(items: NavigationItem[], paths: Set<string>): NavigationItem[] {
     if (!children.length && (item.page === false || paths.has(item.path))) {
       return []
     }
-    return [{ ...item, children }]
+    // A data index over pages stays as their folder, never as a page.
+    return [paths.has(item.path) ? { ...item, page: false as const, children } : { ...item, children }]
   })
 }
 
@@ -72,8 +73,9 @@ function pagesOnly(content: NuxtContent): ComarkLikeContent {
 
 /**
  * The built-in `@nuxt/content` v4 adapter: the comark adapter, with the
- * listing the v3 adapter gives. Pages are titled from their frontmatter and
- * grouped by the instance they come from, which v4 creates per collection.
+ * listing the v3 adapter gives. Pages are titled from their frontmatter and,
+ * in v3 compatibility mode, grouped by the instance they come from, which v4
+ * creates per collection.
  */
 export function createContentSource(getContent: (event: AgentRequestEvent) => NuxtContent | Promise<NuxtContent>): AgentContentSource {
   const comark = createComarkSource(async event => pagesOnly(await getContent(event)))
@@ -81,18 +83,21 @@ export function createContentSource(getContent: (event: AgentRequestEvent) => Nu
     ...comark,
 
     async list(selector: AgentSectionSelector | undefined, event: AgentRequestEvent) {
+      const content = await getContent(event)
       // A `navigation` selector walks the tree, which carries `navigation.title`.
-      if (selector) {
+      // So does a single `server/content.ts` source: with no collection to
+      // name a section, the top-level navigation nodes do, as on comark.
+      if (selector || !content.instances) {
         const entries = await comark.list!(selector, event)
         if (!entries) {
           return null
         }
-        const files = (await listInstances(await getContent(event))).flatMap(instance => instance.files)
+        const files = (await listInstances(content)).flatMap(instance => instance.files)
         const titles = new Map(files.map(file => [file.path, pageTitle(file)]))
         return entries.map(entry => ({ ...entry, title: titles.get(entry.route) || entry.title }))
       }
 
-      return (await listInstances(await getContent(event))).flatMap(({ name, files }) => files
+      return (await listInstances(content)).flatMap(({ name, files }) => files
         // Markdown only, the pages v4 applies the v3 page defaults to.
         .filter(file => file.meta.type === 'text/markdown' && !isData(file))
         // By `stem`, as v3 orders its query, with the homepage back on top.

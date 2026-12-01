@@ -299,6 +299,8 @@ describe('Content v4 data collections', () => {
   write('docs/index.md', '---\ntitle: Home\n---\n\n# Home\n')
   write('docs/guide/install.md', '---\ntitle: Install\n---\n\n# Install\n')
   write('authors/ada.md', '---\nname: Ada\n---\n\nAda bio.\n')
+  write('authors/index.md', '---\nname: Team\n---\n\nThe team.\n')
+  write('docs/authors/joining.md', '---\ntitle: Joining\n---\n\n# Joining\n')
 
   // What v4's `v3-file-meta` plugin leaves on every file of a collection.
   type File = { meta: Record<string, unknown> }
@@ -326,14 +328,36 @@ describe('Content v4 data collections', () => {
   const v4 = createContentSource(() => tagged as never)
 
   it('lists no data file, with or without a selector', async () => {
-    expect((await v4.list!(undefined, event))?.map(entry => entry.route)).toEqual(['/', '/guide/install'])
-    expect(await v4.list!({ navigation: '/authors' }, event)).toBeNull()
+    expect((await v4.list!(undefined, event))?.map(entry => entry.route)).toEqual(['/', '/authors/joining', '/guide/install'])
+    expect((await v4.list!({ navigation: '/authors' }, event))?.map(entry => entry.route)).toEqual(['/authors/joining'])
   })
 
-  it('serves no data file and keeps its folder out of the section titles', async () => {
+  it('serves no data file, and a data index over pages stays their folder', async () => {
     expect(await v4.get('/authors/ada', event)).toBeNull()
     expect(await v4.get('/guide/install', event)).toMatchObject({ title: 'Install' })
-    expect(await v4.sectionTitles!(event)).not.toHaveProperty('/authors')
-    expect(await v4.firstLeaf!('/authors', event)).toBeNull()
+    expect(await v4.get('/authors', event)).toBeNull()
+    expect(await v4.firstLeaf!('/authors', event)).toBe('/authors/joining')
+  })
+})
+
+/** A native v4 site: one `server/content.ts` source, so a single instance. */
+describe('Content v4 single source', () => {
+  const root = mkdtempSync(join(tmpdir(), 'agent-discovery-content-v4-single-'))
+  const write = (path: string, body: string) => {
+    mkdirSync(dirname(join(root, path)), { recursive: true })
+    writeFileSync(join(root, path), body)
+  }
+  write('index.md', '---\ntitle: Home\n---\n\n# Home\n')
+  write('1.guide/1.install.md', '---\ntitle: Installation\nnavigation:\n  title: Install\n---\n\n# Installation\n')
+  write('2.api/1.config.md', '---\ntitle: Config\n---\n\n# Config\n')
+
+  const v4 = createContentSource(() => comarkContent('content', { source: fs(root) }) as never)
+
+  it('groups pages by their top-level navigation node and titles them from their frontmatter', async () => {
+    expect(await v4.list!(undefined, event)).toEqual([
+      { route: '/guide/install', title: 'Installation', description: undefined, section: 'Guide' },
+      { route: '/api/config', title: 'Config', description: undefined, section: 'Api' },
+      { route: '/', title: 'Home', description: undefined, section: undefined }
+    ])
   })
 })
