@@ -6,7 +6,7 @@ import type { H3Event } from 'h3'
 import collections from '#content/manifest'
 import { callServerHook } from '#agent-discovery/server'
 import { getAgentMarkdownFormat, getAgentSiteUrl } from '../utils/agent-discovery'
-import { escapeMinimarkText, minimarkHandlers, minimarkText } from './minimark'
+import { escapeMinimarkText, minimarkHandlers, minimarkText, writtenMinimarkText } from './minimark'
 import { frontmatterText, prepareDocumentTree, titleCase } from './pipeline'
 import type { DocNode } from './pipeline'
 import type { AgentContentSource, AgentListEntry, AgentRequestEvent, AgentSectionSelector } from '../../shared/types'
@@ -150,7 +150,7 @@ const source: AgentContentSource = {
     // apart here, before the pipeline adds text of its own that needs escaping.
     const text = minimarkText(page.body.value as unknown[])
     await callServerHook('agent-discovery:document', event, page)
-    const written = minimarkText(page.body.value as unknown[], text)
+    const written = writtenMinimarkText(page.body.value as unknown[], text)
 
     // Mutated in place: `page.body` below stringifies this same array. `links`
     // sits at the root or under `meta`, depending on the collection schema.

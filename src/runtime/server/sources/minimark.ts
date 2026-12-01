@@ -533,35 +533,53 @@ function startsLine(node: DocNode | undefined, parent: DocNode | undefined): boo
   return !MINIMARK_TAGS.has(tag) && !isInline(node, parent)
 }
 
-/**
- * Every text node of the tree, less the ones in `known`. Read before and after
- * the `agent-discovery:document` hook, the strings that were not there before
- * are what the hook wrote. Compared by value, so text the hook only moved
- * still reads as the page's own. `container` is the root array or a node,
- * whose children start at `offset`.
- */
-export function minimarkText(container: unknown[], known?: Set<string>, offset = 0, text = new Set<string>()): Set<string> {
+/** Every text node of the tree. `container` is the root array or a node, whose children start at `offset`. */
+export function minimarkText(container: unknown[], offset = 0, text = new Set<string>()): Set<string> {
   for (let index = offset; index < container.length; index++) {
     const child = container[index]
     if (typeof child === 'string') {
-      if (!known?.has(child)) {
-        text.add(child)
-      }
+      text.add(child)
     } else if (Array.isArray(child)) {
-      minimarkText(child, known, 2, text)
+      minimarkText(child, 2, text)
     }
   }
   return text
 }
 
+/** The strings a hook wrote, by the node holding them. */
+export type WrittenText = WeakMap<object, Set<string>>
+
+/**
+ * What the `agent-discovery:document` hook wrote: the strings of the tree that
+ * were not in `before`, the text read ahead of the hook. Compared by value, so
+ * text the hook only moved still reads as the page's own. Kept by node, so the
+ * same string in a node added later, like the lead, is not taken for it.
+ */
+export function writtenMinimarkText(container: unknown[], before: Set<string>, offset = 0, written: WrittenText = new WeakMap()): WrittenText {
+  const own = new Set<string>()
+  for (let index = offset; index < container.length; index++) {
+    const child = container[index]
+    if (typeof child === 'string') {
+      if (!before.has(child)) {
+        own.add(child)
+      }
+    } else if (Array.isArray(child)) {
+      writtenMinimarkText(child, before, 2, written)
+    }
+  }
+  written.set(container, own)
+  return written
+}
+
 /**
  * Escapes every text node in place, before `minimark/stringify` runs: it has no
  * handler for text. `container` is the root array or a node, whose children
- * start at `offset`. The strings in `verbatim` are left as they are: a hook
+ * start at `offset`. The strings in `written` are left as they are: a hook
  * writes markdown into a text node, which the stringifier puts out as is.
  */
-export function escapeMinimarkText(container: unknown[], verbatim?: Set<string>, offset = 0, node?: DocNode, parent?: DocNode): void {
+export function escapeMinimarkText(container: unknown[], written?: WrittenText, offset = 0, node?: DocNode, parent?: DocNode): void {
   const lineStarts = startsLine(node, parent)
+  const verbatim = written?.get(container)
   let atLineStart = lineStarts
   for (let index = offset; index < container.length; index++) {
     const child = container[index]
@@ -578,7 +596,7 @@ export function escapeMinimarkText(container: unknown[], verbatim?: Set<string>,
     const tag = String(child[0])
     // A table with no GFM form goes out as HTML, where a backslash is literal.
     if (!VERBATIM_TAGS.has(tag) && (tag !== 'table' || gfmTable(child as DocNode))) {
-      escapeMinimarkText(child, verbatim, 2, child as DocNode, node)
+      escapeMinimarkText(child, written, 2, child as DocNode, node)
     }
     // A task item's checkbox is written as part of the marker.
     atLineStart = lineStarts && (isBlock(child) || (tag === 'input' && atLineStart))
