@@ -438,7 +438,7 @@ describe('agent resources block', () => {
     const body = await (await fetch('/agent-resources.md')).text()
 
     expect(body).toContain('## Resources for Agents')
-    expect(body).toContain(`- [llms.txt: index of the documentation for LLMs](${SITE_URL}/llms.txt)`)
+    expect(body).toContain(`- [llms.txt: index of the site for LLMs](${SITE_URL}/llms.txt)`)
     expect(body).toContain(`- [Agent skills index: every skill published by this site](${SITE_URL}/.well-known/skills/index.json)`)
     // Only titled resources are listed, so untitled registry entries stay internal.
     expect(body).not.toContain('](/')

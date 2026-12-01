@@ -88,7 +88,7 @@ A Vue landing page, with no content document behind it.
 
 - [API catalog: every service document this site publishes](${SITE_URL}/.well-known/api-catalog)
 - [Sitemap (Markdown): every page on the site](${SITE_URL}/sitemap.md)
-- [llms.txt: index of the documentation for LLMs](${SITE_URL}/llms.txt)
+- [llms.txt: index of the site for LLMs](${SITE_URL}/llms.txt)
 
 Every page on this site is available as raw markdown: append \`.md\` to its
 URL or send \`Accept: text/markdown\`.

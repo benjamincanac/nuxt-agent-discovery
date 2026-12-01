@@ -73,7 +73,7 @@ describe('getAgentDocument: homepage', () => {
   beforeEach(() => {
     configure([
       { href: '/sitemap.md', rel: 'sitemap', title: 'Sitemap (Markdown): every page on the site' },
-      { href: '/llms.txt', rel: 'describedby', title: 'llms.txt: index of the documentation for LLMs' },
+      { href: '/llms.txt', rel: 'describedby', title: 'llms.txt: index of the site for LLMs' },
       { href: '/', rel: 'alternate' }
     ])
   })
@@ -97,7 +97,7 @@ Welcome.
 ## Resources for Agents
 
 - [Sitemap (Markdown): every page on the site](https://example.com/sitemap.md)
-- [llms.txt: index of the documentation for LLMs](https://example.com/llms.txt)
+- [llms.txt: index of the site for LLMs](https://example.com/llms.txt)
 
 
 ## Sitemap
@@ -252,7 +252,7 @@ canonical_url: "https://example.com"
 ## Resources for Agents
 
 - [Sitemap (Markdown): every page on the site](https://example.com/sitemap.md)
-- [llms.txt: index of the documentation for LLMs](https://example.com/llms.txt)
+- [llms.txt: index of the site for LLMs](https://example.com/llms.txt)
 
 Every page on this site is available as raw markdown: append \`.md\` to its
 URL or send \`Accept: text/markdown\`.
@@ -267,7 +267,7 @@ describe('getAgentDocument: locale homepages', () => {
   // lists those in `homepages`, and they wrap like `/` does.
   const links = [
     { href: '/sitemap.md', rel: 'sitemap', title: 'Sitemap (Markdown): every page on the site' },
-    { href: '/llms.txt', rel: 'describedby', title: 'llms.txt: index of the documentation for LLMs' }
+    { href: '/llms.txt', rel: 'describedby', title: 'llms.txt: index of the site for LLMs' }
   ]
 
   beforeEach(() => {
@@ -305,7 +305,7 @@ Welcome.
 ## Resources for Agents
 
 - [Sitemap (Markdown): every page on the site](https://example.com/sitemap.md)
-- [llms.txt: index of the documentation for LLMs](https://example.com/llms.txt)
+- [llms.txt: index of the site for LLMs](https://example.com/llms.txt)
 
 
 ## Sitemap

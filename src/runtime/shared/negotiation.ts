@@ -838,7 +838,7 @@ export function errorMarkdown(config: NegotiationConfig, options: { path: string
     '',
     '## Fetching markdown',
     '',
-    'Any documentation page is available as markdown: append `.md` to its URL',
+    'Any page is available as markdown: append `.md` to its URL',
     'or send `Accept: text/markdown`.',
     ''
   ].join('\n')
