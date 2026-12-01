@@ -253,14 +253,14 @@ const DOCUMENTS: DocumentRow[] = [
   {
     href: '/llms.txt',
     summary: 'llms.txt index',
-    description: 'Index of the documentation for LLMs, following the llms.txt convention.',
+    description: 'Index of the site for LLMs, following the llms.txt convention.',
     response: () => text('Markdown index.')
   },
   {
     href: '/llms-full.txt',
-    summary: 'Full documentation for LLMs',
-    description: 'Every documentation page concatenated as Markdown. Large response.',
-    response: () => text('Full documentation as Markdown.')
+    summary: 'Every page for LLMs',
+    description: 'Every page concatenated as Markdown. Large response.',
+    response: () => text('Every page as Markdown.')
   },
   {
     href: '/.well-known/api-catalog',

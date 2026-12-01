@@ -114,8 +114,8 @@ export const INDEX_RESOURCES = [
   `- [Sitemap (Markdown): every page on the site](${SITE_URL}/sitemap.md)`,
   `- [MCP server card: MCP endpoint at ${SITE_URL}/mcp](${SITE_URL}/.well-known/mcp/server-card.json)`,
   `- [MCP endpoint (streamable HTTP)](${SITE_URL}/mcp)`,
-  `- [llms.txt: index of the documentation for LLMs](${SITE_URL}/llms.txt)`,
-  `- [llms-full.txt: the full documentation as a single file](${SITE_URL}/llms-full.txt)`,
+  `- [llms.txt: index of the site for LLMs](${SITE_URL}/llms.txt)`,
+  `- [llms-full.txt: every page as a single file](${SITE_URL}/llms-full.txt)`,
   `- [Agent skills index: every skill published by this site](${SITE_URL}/.well-known/skills/index.json)`,
   `- [Agent skill: basic-site](${SITE_URL}/.well-known/skills/basic-site/SKILL.md)`
 ]
@@ -123,8 +123,8 @@ export const INDEX_RESOURCES = [
 export const SOURCE_INDEX_RESOURCES = [
   `- [API catalog: every service document this site publishes](${SITE_URL}/.well-known/api-catalog)`,
   `- [Sitemap (Markdown): every page on the site](${SITE_URL}/sitemap.md)`,
-  `- [llms.txt: index of the documentation for LLMs](${SITE_URL}/llms.txt)`,
-  `- [llms-full.txt: the full documentation as a single file](${SITE_URL}/llms-full.txt)`
+  `- [llms.txt: index of the site for LLMs](${SITE_URL}/llms.txt)`,
+  `- [llms-full.txt: every page as a single file](${SITE_URL}/llms-full.txt)`
 ]
 
 export const INDEX_MARKDOWN = rawDocument({

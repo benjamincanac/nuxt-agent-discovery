@@ -320,8 +320,8 @@ describe('locale homepages', () => {
 
 - [API catalog: every service document this site publishes](${SITE_URL}/.well-known/api-catalog)
 - [Sitemap (Markdown): every page on the site](${SITE_URL}/sitemap.md)
-- [llms.txt: index of the documentation for LLMs](${SITE_URL}/llms.txt)
-- [llms-full.txt: the full documentation as a single file](${SITE_URL}/llms-full.txt)
+- [llms.txt: index of the site for LLMs](${SITE_URL}/llms.txt)
+- [llms-full.txt: every page as a single file](${SITE_URL}/llms-full.txt)
 `
   const FOOTER = `\n\n## Sitemap\n\nSee the full [sitemap](${SITE_URL}/sitemap.md) for all pages.\n`
 

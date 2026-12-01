@@ -912,12 +912,12 @@ export {}
       }
       if (hasLlms) {
         links.push(
-          { href: '/llms.txt', rel: 'describedby', type: 'text/plain', title: 'llms.txt: index of the documentation for LLMs' },
+          { href: '/llms.txt', rel: 'describedby', type: 'text/plain', title: 'llms.txt: index of the site for LLMs' },
           { href: '/llms.txt', rel: 'service-desc', type: 'text/plain', anchor: '/', header: false }
         )
         if (llms.full) {
           links.push(
-            { href: '/llms-full.txt', rel: 'describedby', type: 'text/plain', title: 'llms-full.txt: the full documentation as a single file' },
+            { href: '/llms-full.txt', rel: 'describedby', type: 'text/plain', title: 'llms-full.txt: every page as a single file' },
             { href: '/llms-full.txt', rel: 'service-desc', type: 'text/plain', anchor: '/', header: false }
           )
         }
