@@ -530,6 +530,16 @@ describe('module setup: companion modules', () => {
     expect(claude).toMatchObject({ allow: ['/'], disallow: ['/cart', '/account'], contentSignal: ['search=yes'] })
   })
 
+  it('keeps the site\'s `Allow` exceptions next to its rules in every agent group', async () => {
+    // `Disallow: /docs/` alone would also close what the site reopened.
+    const nuxt = await runModule(robots, {}, installLate('@nuxtjs/robots'))
+    const config = { groups: [{ userAgent: ['*'], allow: ['/docs/public/'], disallow: ['/docs/'], comment: [] }] }
+    await nuxt.hooks.callHook('robots:config' as never, config as never)
+
+    const claude = config.groups.find(group => group.userAgent[0] === 'ClaudeBot')
+    expect(claude).toMatchObject({ allow: ['/', '/docs/public/'], disallow: ['/docs/'] })
+  })
+
   it('leaves a blanket `Disallow: /` out of the agent groups', async () => {
     // Shutting search engines out is what the AI policy opts the agents back into.
     const nuxt = await runModule(robots, {}, installLate('@nuxtjs/robots'))

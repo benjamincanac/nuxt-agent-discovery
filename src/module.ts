@@ -593,7 +593,9 @@ export {}
         // from the wildcard rules, so the agent groups repeat the signal and
         // what the site disallowed itself, like a cart or an account. Not this
         // module's `disallow` nor a blanket `Disallow: /`, which only keep
-        // search engines out.
+        // search engines out. The site's `Allow` exceptions come along, or a
+        // `Disallow: /docs/` would also close the `/docs/public/` it reopens.
+        const siteAllow = new Set<string>(['/'])
         const siteDisallow = new Set<string>()
         for (const group of robotsConfig.groups) {
           const groupAgents = Array.isArray(group.userAgent) ? group.userAgent : [group.userAgent]
@@ -602,6 +604,11 @@ export {}
           }
           if (contentSignal) {
             group.contentSignal = [contentSignal]
+          }
+          for (const path of Array.isArray(group.allow) ? group.allow : (group.allow ? [group.allow] : [])) {
+            if (path) {
+              siteAllow.add(path)
+            }
           }
           const existing = Array.isArray(group.disallow) ? group.disallow : (group.disallow ? [group.disallow] : [])
           for (const path of existing) {
@@ -615,7 +622,7 @@ export {}
         }
         robotsConfig.groups.push(...userAgents.map(userAgent => ({
           userAgent: [userAgent],
-          allow: ['/'],
+          allow: [...siteAllow],
           disallow: [...siteDisallow],
           ...(contentSignal ? { contentSignal: [contentSignal] } : {}),
           comment: []
