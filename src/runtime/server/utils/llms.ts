@@ -75,7 +75,12 @@ function twinRoute(config: NegotiationConfig, pathname: string): string | undefi
   if (isRawPath(config, pathname)) {
     return normalizeAgentRoute(pathname.slice(config.rawPrefix.length, -3))
   }
-  // The `.md` suffix on a page URL, which negotiates to the same twin.
+  // The `.md` suffix on a page URL, which negotiates to the same twin. Not when
+  // the URL itself is excluded: negotiation refuses it before reading the page,
+  // and `/index.md` resolves to `/`, which the exclusion may not cover.
+  if (isExcluded(pathname, config)) {
+    return undefined
+  }
   const twin = twinPage(config, pathname)
   return twin ? normalizeAgentRoute(twin.page) : undefined
 }

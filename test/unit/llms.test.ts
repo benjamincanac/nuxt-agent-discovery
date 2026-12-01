@@ -113,6 +113,19 @@ describe('llms bridge: llms.txt', () => {
     expect(bridge.prerenderPaths.has('/raw/index.md')).toBe(true)
   })
 
+  it('leaves a curated `/index.md` link alone when the URL is excluded', async () => {
+    setRuntimeConfig({
+      app: { baseURL: '/' },
+      agentDiscovery: { siteUrl: 'https://example.com', siteName: 'Example', rawPrefix: '/raw', routes: [{ path: '/' }, { path: '/docs/**' }], excludePrefixes: ['/api/', '/index'], links: [] }
+    })
+    const bridge = createLlmsBridge()
+    const options: LlmsOptions = { domain: 'https://example.com', sections: [{ title: 'Curated', links: [{ title: 'Home', href: 'https://example.com/index.md' }] }] }
+    await bridge.generate(event, options)
+
+    const curated = options.sections.find(section => section.title === 'Curated')!
+    expect(curated.links?.map(link => link.href)).toEqual(['https://example.com/index.md'])
+  })
+
   it('hints the crawler at the twin a curated link names, either spelling', async () => {
     const bridge = createLlmsBridge()
     const options: LlmsOptions = { domain: 'https://example.com', sections: [{ title: 'Curated', links: [
