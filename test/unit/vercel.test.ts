@@ -1192,6 +1192,20 @@ describe('vercelMarkdownRoutes: parity with the runtime', () => {
     const paths = ['/caf%C3%A9/x', '/caf%C3%A9/x.md', '/x%20y/z', '/x%20y/z.md']
     expectParity(site, paths.flatMap(path => [[path, agent], [path, markdown], [path, {}]] as [string, Headers][]))
   })
+  it('matches a percent escape in either hex case', () => {
+    const site = createConfig({ routes: [{ path: '/café' }, { path: '/café/**' }], excludePrefixes: [...EXCLUDE_PREFIXES, '/café/privé'] })
+    const paths = ['/caf%c3%a9', '/caf%c3%a9.md', '/caf%c3%A9/x', '/caf%c3%a9/x.md', '/caf%c3%a9/priv%c3%a9/x', '/CAF%C3%A9/x']
+    // Compared decoded: the edge spells the destination as the pattern does, the runtime as the request did.
+    const decoded = (path?: string) => path && decodeURI(path)
+    for (const path of paths) {
+      for (const headers of [agent, markdown, {}]) {
+        expect(decoded(edge(site, path, headers)), `${path} ${JSON.stringify(headers)}`).toBe(decoded(origin(site, path, headers)))
+      }
+    }
+    expect(edge(site, '/caf%c3%a9/x', agent)).toBe('/raw/caf%C3%A9/x.md')
+    expect(edge(site, '/caf%c3%a9/priv%c3%a9/x', agent)).toBeUndefined()
+    expect(edge(site, '/CAF%C3%A9/x', agent)).toBeUndefined()
+  })
   it('reads `Accept` in any case', () => {
     const strict = createConfig({ routes: [{ path: '/' }, { path: '/**' }], excludePrefixes: EXCLUDE_PREFIXES, notAcceptable: true })
     const headers = ['Text/Markdown', 'TEXT/MARKDOWN;q=0.5', 'Text/HTML, application/json', 'TEXT/*', 'Application/JSON']
@@ -1203,6 +1217,11 @@ describe('vercelMarkdownRoutes: parity with the runtime', () => {
     for (const site of [config, exact]) {
       expectParity(site, paths.flatMap(path => [[path, agent], [path, markdown], [path, {}]] as [string, Headers][]))
     }
+  })
+  it('leaves a root served from `/index.md` the same way', () => {
+    const site = createConfig({ routes: [{ path: '/', raw: '/index.md' }, { path: '/docs/**' }], excludePrefixes: EXCLUDE_PREFIXES })
+    expectParity(site, ['/index.md', '/index/.md', '/'].flatMap(path => [[path, agent], [path, markdown], [path, {}]] as [string, Headers][]))
+    expect(edge(site, '/index.md', {})).toBeUndefined()
   })
   it('refuses an excluded `/index.md` the same way', () => {
     const site = createConfig({ routes: [{ path: '/' }, { path: '/docs/**' }], excludePrefixes: [...EXCLUDE_PREFIXES, '/index'] })

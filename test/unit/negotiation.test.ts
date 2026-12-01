@@ -294,6 +294,28 @@ describe('negotiatedRawPath: explicit .md twins', () => {
     expect(negotiatedRawPath(createConfig({ routes: [{ path: '/docs/**' }] }), '/index.md')).toBeUndefined()
   })
 
+  it('refuses an excluded prefix however the request encodes it', () => {
+    const site = createConfig({ routes: [{ path: '/**' }], excludePrefixes: ['/api/', '/café/privé'] })
+    for (const path of ['/caf%C3%A9/priv%C3%A9/x', '/caf%c3%a9/priv%c3%a9/x', '/%61pi/x']) {
+      expect(negotiatedRawPath(site, path, { accept: 'text/markdown' }), path).toBeUndefined()
+      expect(negotiatedRawPath(site, `${path}.md`), path).toBeUndefined()
+    }
+    expect(negotiatedRawPath(site, '/caf%C3%A9/x', { accept: 'text/markdown' })).toBe('/raw/caf%C3%A9/x.md')
+    // The error body follows: an excluded path keeps the error it would get without the module.
+    for (const path of ['/api/x', '/%61pi/x', '/caf%C3%A9/priv%C3%A9/x']) {
+      expect(prefersMarkdownError(site, { path, accept: 'text/markdown' }), path).toBe(false)
+    }
+  })
+
+  // The site serves the root's markdown there itself, so the request has arrived.
+  it('leaves `/index.md` alone when it is the root\'s own raw destination', () => {
+    for (const raw of ['/index.md', '/index.md/', '/index.md?variant=1']) {
+      const own = createConfig({ routes: [{ path: '/', raw }, { path: '/docs/**' }] })
+      expect(negotiatedRawPath(own, '/index.md')).toBeUndefined()
+      expect(negotiatedRawPath(own, '/', { accept: 'text/markdown' })).toBe(raw)
+    }
+  })
+
   it('leaves `/index.md` to a pattern covering `/index`', () => {
     const wildcard = createConfig({ routes: [{ path: '/', raw: '/raw/home.md' }, { path: '/**' }] })
     expect(negotiatedRawPath(wildcard, '/index.md')).toBe('/raw/index.md')

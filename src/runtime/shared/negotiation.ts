@@ -75,6 +75,11 @@ export function isExcluded(pathname: string, config: Pick<NegotiationConfig, 'ex
   return config.excludePrefixes.some(prefix => excludedBy(prefix, pathname))
 }
 
+/** The same for a path off the wire. Prefixes are spelled decoded like the patterns, so the path is too. */
+function isRequestExcluded(pathname: string, config: Pick<NegotiationConfig, 'excludePrefixes'>): boolean {
+  return isExcluded(decodeRequestPath(pathname), config)
+}
+
 /** The framework's own paths under `/_`, which Nuxt, Nitro and Vercel answer with JSON. */
 const FRAMEWORK_PREFIXES = ['/_nuxt/', '/__nuxt', '/_nitro/', '/_vercel/']
 
@@ -167,10 +172,16 @@ function matchRequestRoute(routes: AgentRoute[], pathname: string): AgentRoute |
 /**
  * Whether `/index.md` stands for `/`: the root's twin URL, as `/.md` is none
  * anyone writes. Only when no pattern covers `/index` already, which keeps the
- * wildcard sites on the twin that pattern names.
+ * wildcard sites on the twin that pattern names. Not when the site serves the
+ * root's markdown at `/index.md` itself either: the request is already there,
+ * and reading it as a twin would send it back to itself.
  */
 export function rootIndexTwin(routes: AgentRoute[]): boolean {
-  return !matchRoute(routes, '/index') && !!matchRoute(routes, '/')
+  if (matchRoute(routes, '/index')) {
+    return false
+  }
+  const root = matchRoute(routes, '/')
+  return !!root && (!root.raw || normalizePathname(root.raw) !== '/index.md')
 }
 
 /**
@@ -395,7 +406,7 @@ export function negotiatedRawPath(config: NegotiationConfig, path: string, optio
     return undefined
   }
 
-  if (isExcluded(pathname, config)) {
+  if (isRequestExcluded(pathname, config)) {
     return undefined
   }
 
@@ -469,7 +480,7 @@ function negotiableRoute(config: NegotiationConfig, path: string): AgentRoute | 
   if (isRawPath(config, pathname)) {
     return undefined
   }
-  if (isExcluded(pathname, config)) {
+  if (isRequestExcluded(pathname, config)) {
     return undefined
   }
   if (isAssetPath(path)) {
@@ -574,7 +585,8 @@ export function prefersMarkdownError(config: NegotiationConfig, options: {
   }
 
   // The API and framework surfaces keep their JSON errors, `.md` or not.
-  if (keepsDefaultError(pathname, config)) {
+  // Decoded as the exclusion check reads it, so both agree on an encoded path.
+  if (keepsDefaultError(decodeRequestPath(pathname), config)) {
     return false
   }
 
