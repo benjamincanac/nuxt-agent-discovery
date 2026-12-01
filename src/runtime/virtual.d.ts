@@ -12,6 +12,12 @@ declare module '#agent-discovery/source' {
   export default source
 }
 
+/** The built-in source on `@nuxt/content` v4, generated at build. */
+declare module '#nuxt-agent-discovery/content-source' {
+  const source: import('./shared/types').AgentContentSource
+  export default source
+}
+
 /**
  * Pages written at prerender that the host's Nitro serves from disk, as
  * normalized paths below `app.baseURL`. Empty in dev and on CDN presets.

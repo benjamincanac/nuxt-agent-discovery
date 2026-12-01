@@ -1,9 +1,13 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
-import { comarkContent } from 'comark-content'
+import { comarkContent, contentHub } from 'comark-content'
 import fs from 'comark-content/sources/fs'
 import { BADGE_BODY, BUTTON_BODY, GETTING_STARTED_BODY, INDEX_BODY, SITE_URL } from '../e2e/expected'
 import { createComarkSource } from '../../src/runtime/server/sources/comark'
+import { createContentSource } from '../../src/runtime/server/sources/content-v4'
 import type { AgentContentSource } from '../../src/runtime/shared/types'
 
 /**
@@ -243,5 +247,117 @@ describe('comark vs minimark: the known divergence', () => {
       .toBe('<callout type="warning">\nCareful.\n</callout>\n')
     expect(stringify({ type: 'minimark', value: nodes }, { format: 'markdown/html' }))
       .toBe('<callout type="warning">\n\nCareful.\n\n\n\n</callout>\n')
+  })
+})
+
+/**
+ * `@nuxt/content` v4 in v3 compatibility mode: one instance per collection,
+ * composed into a hub. Laid out like Docus, whose landing and docs collections
+ * share the `/en` prefix.
+ */
+describe('Content v4 listing', () => {
+  const root = mkdtempSync(join(tmpdir(), 'agent-discovery-content-v4-'))
+  const write = (path: string, body: string) => {
+    mkdirSync(dirname(join(root, path)), { recursive: true })
+    writeFileSync(join(root, path), body)
+  }
+  write('landing/index.md', '---\ntitle: Write beautiful docs\n---\n\n# Write beautiful docs\n')
+  write('docs/1.getting-started/1.installation.md', '---\ntitle: Installation\n---\n\n# Installation\n')
+  write('docs/2.essentials/1.components.md', '---\ntitle: Markdown Components\nnavigation:\n  title: Components\n---\n\n# Markdown Components\n')
+
+  const hub = contentHub([
+    comarkContent('landing_en', { source: fs(join(root, 'landing'), { prefix: '/en' }) }),
+    comarkContent('docs_en', { source: fs(join(root, 'docs'), { prefix: '/en' }) })
+  ])
+  const v4 = createContentSource(() => hub as never)
+
+  it('titles pages from their frontmatter and groups them by collection, as on v3', async () => {
+    expect(await v4.list!(undefined, event)).toEqual([
+      { route: '/en', title: 'Write beautiful docs', description: undefined, section: 'Landing En' },
+      { route: '/en/getting-started/installation', title: 'Installation', description: undefined, section: 'Docs En' },
+      { route: '/en/essentials/components', title: 'Markdown Components', description: undefined, section: 'Docs En' }
+    ])
+  })
+
+  it('keeps the page title under a `navigation` selector', async () => {
+    const entries = await v4.list!({ navigation: '/en/essentials' }, event)
+
+    expect(entries?.find(entry => entry.route === '/en/essentials/components')?.title).toBe('Markdown Components')
+  })
+})
+
+/**
+ * A v3 `data` collection holding Markdown. v4 tags its files with
+ * `meta.collectionType`, which the wrapper below stands in for.
+ */
+describe('Content v4 data collections', () => {
+  const root = mkdtempSync(join(tmpdir(), 'agent-discovery-content-v4-data-'))
+  const write = (path: string, body: string) => {
+    mkdirSync(dirname(join(root, path)), { recursive: true })
+    writeFileSync(join(root, path), body)
+  }
+  write('docs/index.md', '---\ntitle: Home\n---\n\n# Home\n')
+  write('docs/guide/install.md', '---\ntitle: Install\n---\n\n# Install\n')
+  write('authors/ada.md', '---\nname: Ada\n---\n\nAda bio.\n')
+  write('authors/index.md', '---\nname: Team\n---\n\nThe team.\n')
+  write('docs/authors/joining.md', '---\ntitle: Joining\n---\n\n# Joining\n')
+
+  // What v4's `v3-file-meta` plugin leaves on every file of a collection.
+  type File = { meta: Record<string, unknown> }
+  const tag = <T extends File | null | undefined>(file: T, type: string): T => file ? { ...file, meta: { ...file.meta, collectionType: type } } : file
+  const docs = comarkContent('docs', { source: fs(join(root, 'docs')) })
+  const authors = comarkContent('authors', { source: fs(join(root, 'authors'), { prefix: '/authors' }) })
+  const hub = contentHub([docs, authors])
+  const types: [typeof docs | typeof authors, string][] = [[docs, 'page'], [authors, 'data']]
+  const tagged = {
+    navigation: () => hub.navigation(),
+    get: async (key: string) => {
+      for (const [instance, type] of types) {
+        const file = await instance.get(key)
+        if (file) {
+          return tag(file as File, type)
+        }
+      }
+      return null
+    },
+    instances: types.map(([instance, type]) => ({
+      name: instance.name,
+      list: async () => (await instance.list() as File[]).map(file => tag(file, type))
+    }))
+  }
+  const v4 = createContentSource(() => tagged as never)
+
+  it('lists no data file, with or without a selector', async () => {
+    expect((await v4.list!(undefined, event))?.map(entry => entry.route)).toEqual(['/', '/authors/joining', '/guide/install'])
+    expect((await v4.list!({ navigation: '/authors' }, event))?.map(entry => entry.route)).toEqual(['/authors/joining'])
+  })
+
+  it('serves no data file, and a data index over pages stays their folder', async () => {
+    expect(await v4.get('/authors/ada', event)).toBeNull()
+    expect(await v4.get('/guide/install', event)).toMatchObject({ title: 'Install' })
+    expect(await v4.get('/authors', event)).toBeNull()
+    expect(await v4.firstLeaf!('/authors', event)).toBe('/authors/joining')
+  })
+})
+
+/** A native v4 site: one `server/content.ts` source, so a single instance. */
+describe('Content v4 single source', () => {
+  const root = mkdtempSync(join(tmpdir(), 'agent-discovery-content-v4-single-'))
+  const write = (path: string, body: string) => {
+    mkdirSync(dirname(join(root, path)), { recursive: true })
+    writeFileSync(join(root, path), body)
+  }
+  write('index.md', '---\ntitle: Home\n---\n\n# Home\n')
+  write('1.guide/1.install.md', '---\ntitle: Installation\nnavigation:\n  title: Install\n---\n\n# Installation\n')
+  write('2.api/1.config.md', '---\ntitle: Config\n---\n\n# Config\n')
+
+  const v4 = createContentSource(() => comarkContent('content', { source: fs(root) }) as never)
+
+  it('groups pages by their top-level navigation node and titles them from their frontmatter', async () => {
+    expect(await v4.list!(undefined, event)).toEqual([
+      { route: '/guide/install', title: 'Installation', description: undefined, section: 'Guide' },
+      { route: '/api/config', title: 'Config', description: undefined, section: 'Api' },
+      { route: '/', title: 'Home', description: undefined, section: undefined }
+    ])
   })
 })
