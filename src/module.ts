@@ -589,8 +589,12 @@ export {}
         // The groups snapshot the user-agent list, so extend it first.
         await extendRegistry()
         // `Content-Signal` and `disallow` go on the wildcard group, as in this
-        // module's own `robots.txt` route. The agent groups stay allow-only:
-        // a UA-specific group exempts its agent from the wildcard rules.
+        // module's own `robots.txt` route. A UA-specific group exempts its agent
+        // from the wildcard rules, so the agent groups repeat the signal and
+        // what the site disallowed itself, like a cart or an account. Not this
+        // module's `disallow` nor a blanket `Disallow: /`, which only keep
+        // search engines out.
+        const siteDisallow = new Set<string>()
         for (const group of robotsConfig.groups) {
           const groupAgents = Array.isArray(group.userAgent) ? group.userAgent : [group.userAgent]
           if (!groupAgents.includes('*')) {
@@ -599,15 +603,21 @@ export {}
           if (contentSignal) {
             group.contentSignal = [contentSignal]
           }
+          const existing = Array.isArray(group.disallow) ? group.disallow : (group.disallow ? [group.disallow] : [])
+          for (const path of existing) {
+            if (path && path !== '/') {
+              siteDisallow.add(path)
+            }
+          }
           if (disallow.length) {
-            const existing = Array.isArray(group.disallow) ? group.disallow : (group.disallow ? [group.disallow] : [])
             group.disallow = [...existing, ...disallow.filter(path => !existing.includes(path))]
           }
         }
         robotsConfig.groups.push(...userAgents.map(userAgent => ({
           userAgent: [userAgent],
           allow: ['/'],
-          disallow: [],
+          disallow: [...siteDisallow],
+          ...(contentSignal ? { contentSignal: [contentSignal] } : {}),
           comment: []
         })))
       })
