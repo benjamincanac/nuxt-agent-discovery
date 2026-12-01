@@ -4,7 +4,7 @@ import type { AgentListEntry, AgentRequestEvent, NegotiationConfig } from '../..
 import { getAgentBase, getAgentSiteUrl, useAgentDiscoveryConfig } from './agent-discovery'
 import { appendAgentResources, generatedIndexPage, getSourcePage } from './document'
 import { normalizeAgentEntries } from './pages'
-import { decodeRequestPath, hasFileExtension, isExcluded, isHomepage, isRawPath, matchRoute, normalizeAgentRoute, normalizePathname, rawDestination, siteServesRaw } from '../../shared/negotiation'
+import { decodeRequestPath, hasFileExtension, isExcluded, isHomepage, isRawPath, matchRoute, normalizeAgentRoute, normalizePathname, rawDestination, siteServesRaw, twinPage } from '../../shared/negotiation'
 
 type LlmsSection = {
   title: string
@@ -75,9 +75,14 @@ function twinRoute(config: NegotiationConfig, pathname: string): string | undefi
   if (isRawPath(config, pathname)) {
     return normalizeAgentRoute(pathname.slice(config.rawPrefix.length, -3))
   }
-  // The `.md` suffix on a page URL, which negotiates to the same twin.
-  const base = pathname.slice(0, -3)
-  return base.length > 1 && matchRoute(config.routes, decodeRequestPath(base)) ? normalizeAgentRoute(base) : undefined
+  // The `.md` suffix on a page URL, which negotiates to the same twin. Not when
+  // the URL itself is excluded: negotiation refuses it before reading the page,
+  // and `/index.md` resolves to `/`, which the exclusion may not cover.
+  if (isExcluded(pathname, config)) {
+    return undefined
+  }
+  const twin = twinPage(config, pathname)
+  return twin ? normalizeAgentRoute(twin.page) : undefined
 }
 
 /**

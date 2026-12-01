@@ -43,7 +43,7 @@ Zero-config works when `@nuxt/content` and `nuxt-llms` are already installed: th
 
 In this order:
 
-1. An explicit `.md` twin URL is always a markdown request, whatever the headers say.
+1. An explicit `.md` twin URL is always a markdown request, whatever the headers say. The root's twin is `/index.md`.
 2. `Accept: text/markdown` with a q-value that `text/html` doesn't outrank. A wildcard on its own never counts as asking, so `*/*` and `text/*` keep HTML.
 3. `Accept` refusing `text/html` outright while a wildcard permits markdown, as in `text/html;q=0, */*`.
 4. A known agent User-Agent, matched case-insensitively against the shared list.

@@ -285,6 +285,20 @@ describe('negotiatedRawPath: explicit .md twins', () => {
     expect(negotiatedRawPath(config, '/blog/x.md')).toBeUndefined()
   })
 
+  // `/.md` is no URL anyone writes, so the root's twin is `/index.md`.
+  it('serves `/index.md` as the root twin', () => {
+    expect(negotiatedRawPath(config, '/index.md')).toBe('/raw/index.md')
+    expect(negotiatedRawPath(config, '/index/.md')).toBe('/raw/index.md')
+    expect(negotiatedRawPath(createConfig({ routes: [{ path: '/', raw: '/raw/home.md' }] }), '/index.md')).toBe('/raw/home.md')
+    expect(negotiatedRawPath(config, '/.md')).toBeUndefined()
+    expect(negotiatedRawPath(createConfig({ routes: [{ path: '/docs/**' }] }), '/index.md')).toBeUndefined()
+  })
+
+  it('leaves `/index.md` to a pattern covering `/index`', () => {
+    const wildcard = createConfig({ routes: [{ path: '/', raw: '/raw/home.md' }, { path: '/**' }] })
+    expect(negotiatedRawPath(wildcard, '/index.md')).toBe('/raw/index.md')
+  })
+
   // The CDN never captures a trailing slash, so `/docs/guide/.md` is the
   // `/docs/guide` twin there, and `/docs/guide.md/` is still a twin URL.
   it('reads a slash around the suffix the way the CDN does', () => {

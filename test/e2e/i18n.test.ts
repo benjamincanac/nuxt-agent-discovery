@@ -129,11 +129,11 @@ describe('O(1) route table', () => {
     const glob = config.routes.filter(route => route.path.includes('*')).length
 
     // 3 header routes (`Vary` on the pages, `Vary` on the markdown twins,
-    // `Link`) + 2 per exact path (the negotiated pair) + 1 per exact path but
-    // the root (its `.md` alias) + 3 per glob (three rewrites), and nothing
+    // `Link`) + 2 per exact path (the negotiated pair) + 1 per exact path (its
+    // `.md` alias, `/index.md` for the root) + 3 per glob (three rewrites), and nothing
     // that scales with the 8 content files. The locale roots are exact paths
     // here, one entry each, not one per page under them.
-    expect(routes).toHaveLength(3 + exact * 2 + (exact - 1) + glob * 3)
+    expect(routes).toHaveLength(3 + exact * 2 + exact + glob * 3)
     // The canonical `Link` pair on the twins, in the `hit` phase: one static
     // entry per exact twin, the `.md` alias of each exact path but the root,
     // and both twin spaces of a glob.
@@ -151,8 +151,8 @@ describe('O(1) route table', () => {
     expect(localeRewrites.some(route => route.has?.some(has => has.key === 'accept'))).toBe(true)
     expect(localeRewrites.some(route => route.has?.some(has => has.key === 'user-agent' && new RegExp(has.value).test('ClaudeBot/1.0')))).toBe(true)
 
-    // The homepage keeps its explicit `raw` destination.
-    expect(routes.filter(route => route.dest === '/raw/index.md')).toHaveLength(2)
+    // The homepage keeps its explicit `raw` destination, `/index.md` included.
+    expect(routes.filter(route => route.dest === '/raw/index.md')).toHaveLength(3)
   })
 
   it('never names a page, and a locale only as its root', async () => {
