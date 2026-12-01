@@ -105,8 +105,14 @@ function agentUserAgentPattern(config: NegotiationConfig): string {
 /**
  * Vercel matches `src` without regard to case unless told otherwise, while the
  * runtime patterns are case-sensitive, so `/DOCS/x` would negotiate at the edge only.
+ * The hex digits of a percent escape are the exception: `%c3%a9` and `%C3%A9`
+ * are the same bytes, which the runtime decodes before it matches.
  */
-const caseSensitive = (route: VercelRoute): VercelRoute => ({ ...route, caseSensitive: true })
+const caseSensitive = (route: VercelRoute): VercelRoute => ({
+  ...route,
+  src: route.src.replace(/%[0-9A-F]{2}/g, escape => escape.replace(/[A-F]/g, digit => `[${digit}${digit.toLowerCase()}]`)),
+  caseSensitive: true
+})
 
 /** Pattern wildcards replaced by their capture references: `/docs/**` → `/docs/$1`. */
 function patternDest(pattern: string): string {

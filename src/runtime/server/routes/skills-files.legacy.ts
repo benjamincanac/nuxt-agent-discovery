@@ -1,11 +1,14 @@
 import { createError, defineEventHandler, getRequestURL, setResponseHeaders } from 'h3'
 import { useStorage } from 'nitropack/runtime'
 import { resolveSkillFile } from '../utils/skills'
-import { assertDocumentMethod } from '../utils/server.legacy'
+import { answerDocumentMethod } from '../utils/server.legacy'
 
 /** Serves one file of a skill from the bundled server assets, on Nitro 2. */
 export default defineEventHandler(async (event) => {
-  assertDocumentMethod(event)
+  const answer = answerDocumentMethod(event)
+  if (answer) {
+    return answer
+  }
   const file = resolveSkillFile(event, getRequestURL(event).pathname)
   if ('status' in file) {
     throw createError({ statusCode: file.status, statusMessage: file.status === 400 ? 'Bad Request' : 'Not Found' })

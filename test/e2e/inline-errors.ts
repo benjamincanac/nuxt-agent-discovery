@@ -64,5 +64,13 @@ export function describeInlineErrors(nitroMajor: 2 | 3): void {
       expect(response.headers['content-type']).toContain('text/html')
       expect(response.body).toContain('Soft 404')
     })
+
+    it('leaves a page answering 404 after its data failed as HTML', async () => {
+      const response = await request('/masked', { accept: '*/*' })
+
+      expect(response.status).toBe(404)
+      expect(response.headers['content-type']).toContain('text/html')
+      expect(response.body).toContain('Masked 404')
+    })
   })
 }

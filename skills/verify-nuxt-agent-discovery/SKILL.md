@@ -370,7 +370,7 @@ Every finding lands in one of two repos, and the fix is different in each. Attri
 | Mangled table, dropped component, lost code language | site content, its MDC transform, or its `agent-discovery:document` hook | reproduce the same construct on the module playground; if it breaks there too it is the stringifier in `src/runtime/server/sources/content.ts` |
 | Relative links left in a raw document | module, `absolutizeMarkdownLinks` in `src/runtime/shared/negotiation.ts` | it runs over what every adapter returns, a custom one included, so the site's adapter is not the cause |
 | Section URL 404s instead of redirecting to its first page | module `firstLeaf` handling, or the site's adapter not implementing `firstLeaf` | which source the site configures |
-| Agent gets an HTML 404, or a browser gets markdown | module, `src/runtime/server/error.ts` | unless the site chained its own `errorHandler` after the module's |
+| Agent gets an HTML 404, or a browser gets markdown | module, `src/runtime/server/error.ts`, or `src/runtime/server/plugins/inline-errors.ts` for a page error Nuxt renders inline | unless the site chained its own `errorHandler` after the module's |
 | `llms.txt` links not pointing at raw twins | module, the llms bridge plugin | unless the site sets its own `llms:generate` hooks or `contentRawMarkdown` |
 | `robots.txt` short on agents | site, `userAgents.replace` or `@nuxtjs/robots` config | compare with the module's 26 defaults |
 | `sitemap.xml` listing raw URLs | module, the `@nuxtjs/sitemap` exclude | unless the site configures its own `sitemap.exclude` |

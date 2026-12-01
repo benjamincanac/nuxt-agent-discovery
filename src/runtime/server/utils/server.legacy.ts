@@ -1,7 +1,7 @@
 import type { H3Event } from 'h3'
 import { createError, getRequestURL, setResponseHeader } from 'h3'
 import { useNitroApp, useRuntimeConfig } from 'nitropack/runtime'
-import { DOCUMENT_ALLOW, isDocumentMethod } from './methods'
+import { DOCUMENT_ALLOW, documentOptions, isDocumentMethod } from './methods'
 import { withoutAppBase } from '../../shared/paths'
 import type { AgentRequestEvent } from '../../shared/types'
 
@@ -35,13 +35,22 @@ export function getRequestPath(event: AgentRequestEvent): string {
   return withoutAppBase(pathname, baseURL) + search
 }
 
-/** Throws a 405 unless a document route answers the request's method. */
-export function assertDocumentMethod(event: AgentRequestEvent): void {
+/**
+ * The answer to a method a document route has no document for, which the
+ * route returns as is: the empty 204 for `OPTIONS`, a thrown 405 for the rest.
+ * Nothing for GET and HEAD.
+ */
+export function answerDocumentMethod(event: AgentRequestEvent): Response | undefined {
   const h3Event = event as H3Event
-  if (!isDocumentMethod(h3Event.method)) {
-    setResponseHeader(h3Event, 'Allow', DOCUMENT_ALLOW)
-    throw createError({ statusCode: 405, statusMessage: 'Method Not Allowed' })
+  if (isDocumentMethod(h3Event.method)) {
+    return
   }
+  const options = documentOptions(h3Event.method)
+  if (options) {
+    return options
+  }
+  setResponseHeader(h3Event, 'Allow', DOCUMENT_ALLOW)
+  throw createError({ statusCode: 405, statusMessage: 'Method Not Allowed' })
 }
 
 /** Calls a server runtime hook, the `agent-discovery:*` ones a site registers from a Nitro plugin. */

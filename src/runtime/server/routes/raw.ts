@@ -2,7 +2,7 @@ import { createError, defineEventHandler, sendRedirect } from 'nuxt/server'
 import source from '#agent-discovery/source'
 import { getAgentBase, useAgentDiscoveryConfig } from '../utils/agent-discovery'
 import { getAgentDocument } from '../utils/document'
-import { assertDocumentMethod, getRequestPath } from '../utils/server'
+import { answerDocumentMethod, getRequestPath } from '../utils/server'
 import { encodeAgentRoute, formatLinkHeader, normalizePathname, MARKDOWN_VARY } from '../../shared/negotiation'
 
 /**
@@ -14,7 +14,10 @@ import { encodeAgentRoute, formatLinkHeader, normalizePathname, MARKDOWN_VARY } 
  * here, so this is the response the client keeps and a shared cache stores.
  */
 export default defineEventHandler(async (event) => {
-  assertDocumentMethod(event)
+  const answer = answerDocumentMethod(event)
+  if (answer) {
+    return answer
+  }
   const config = useAgentDiscoveryConfig(event)
   const path = getRequestPath(event)
   const pathname = normalizePathname(path)

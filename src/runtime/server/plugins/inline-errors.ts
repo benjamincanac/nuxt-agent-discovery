@@ -22,11 +22,12 @@ export default definePlugin((nitroApp) => {
     return
   }
 
-  // The renderer reports the error it is about to render, tagged `ssr`. A page
-  // answering a 404 status of its own, or an error reported from elsewhere,
-  // leaves no such report and the page keeps its HTML.
+  // The renderer reports the error it is about to render tagged `ssr` alone.
+  // Every other error it reports carries a second tag, as the one
+  // `useAsyncData` masks does. A page answering a 404 status of its own leaves
+  // no such report and keeps its HTML.
   nitroApp.hooks.hook('error', (_error, { event, tags }) => {
-    if (event && tags?.includes('ssr')) {
+    if (event && tags?.length === 1 && tags[0] === 'ssr') {
       ((event as unknown as AgentWebRequestEvent).context as Record<string, unknown>)[RENDERED_ERROR] = true
     }
   })

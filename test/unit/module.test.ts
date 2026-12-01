@@ -865,6 +865,14 @@ describe('module setup: routes', () => {
       .rejects.toThrow('negotiates back to itself')
   })
 
+  it('accepts a root served from `/index.md`', async () => {
+    // `/index.md` is the root's twin URL, but here it is the destination too:
+    // the middleware proxies `/` there and the request goes no further.
+    const config = await setupModule({ routes: [{ path: '/', raw: '/index.md' }, '/docs/**'] })
+
+    expect(config.routes[0]).toEqual({ path: '/', raw: '/index.md' })
+  })
+
   it('accepts a chain that terminates', async () => {
     // `/a.md` negotiates through `/a`, whose own destination sits under the
     // raw prefix: one extra hop, then done.

@@ -11,6 +11,7 @@ import type { LlmsOptions } from '../../src/runtime/server/utils/llms'
  * at all. The server logged a 200 while the client hung.
  */
 const { createLlmsBridge, emitsPrerenderHints } = await import('../../src/runtime/server/utils/llms')
+const { listAgentPages } = await import('../../src/runtime/server/utils/pages')
 const { setAgentContentSource } = await import('./source.stub')
 const { setRuntimeConfig } = await import('./nitro.stub')
 
@@ -136,6 +137,54 @@ describe('llms bridge: llms.txt', () => {
 
     expect([...bridge.prerenderPaths]).toEqual(['/raw/docs/a.md', '/raw/docs/b.md'])
     expect(hrefs(options)).toEqual(['https://example.com/raw/docs/a.md', 'https://example.com/raw/docs/b.md'])
+  })
+
+  it('keeps a curated twin link percent-encoded, either spelling', async () => {
+    // The page a twin stands for is read decoded. Left that way, `what%3F.md`
+    // went out as `what?.md`, which names another URL.
+    const twins = [
+      'https://example.com/raw/docs/what%3F.md',
+      'https://example.com/raw/docs/a%20b.md',
+      'https://example.com/raw/docs/c%23.md',
+      'https://example.com/raw/docs/caf%C3%A9.md',
+      // A literal `%` in the route, encoded once and no more.
+      'https://example.com/raw/docs/100%25.md'
+    ]
+    const bridge = createLlmsBridge()
+    const options: LlmsOptions = { domain: 'https://example.com', sections: [{ title: 'Curated', links: [
+      ...twins.map(href => ({ title: href, href })),
+      { title: 'Suffix', href: 'https://example.com/docs/why%3F.md' }
+    ] }] }
+    await bridge.generate(event, options)
+
+    expect(hrefs(options)).toEqual([...twins, 'https://example.com/raw/docs/why%3F.md'])
+    expect([...bridge.prerenderPaths]).toEqual([
+      '/raw/docs/what%3F.md',
+      '/raw/docs/a%20b.md',
+      '/raw/docs/c%23.md',
+      '/raw/docs/caf%C3%A9.md',
+      '/raw/docs/100%25.md',
+      '/raw/docs/why%3F.md'
+    ])
+  })
+
+  it('links a listed route the way `sitemap.md` does', async () => {
+    // A `?` or `#` left bare in the link reads as a query or a fragment, so
+    // `/docs/what?` was linked as `/raw/docs/what.md`, a 404.
+    setAgentContentSource(createSource({
+      list: async () => [{ route: '/docs/what?' }, { route: '/docs/c#' }, { route: '/docs/café' }, { route: '/docs/a b' }, { route: '/docs/100%' }]
+    }))
+    const options: LlmsOptions = { domain: 'https://example.com', sections: [] }
+    await createLlmsBridge().generate(event, options)
+
+    expect(hrefs(options)).toEqual([
+      'https://example.com/raw/docs/what%3F.md',
+      'https://example.com/raw/docs/c%23.md',
+      'https://example.com/raw/docs/caf%C3%A9.md',
+      'https://example.com/raw/docs/a%20b.md',
+      'https://example.com/raw/docs/100%25.md'
+    ])
+    expect(hrefs(options)).toEqual((await listAgentPages(event)).map(page => page.rawUrl))
   })
 
   it('survives options with no sections', async () => {

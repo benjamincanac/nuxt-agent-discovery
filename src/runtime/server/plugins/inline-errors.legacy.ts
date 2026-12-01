@@ -16,12 +16,13 @@ const RENDERED_ERROR = 'agentDiscovery:renderedError'
  * reaches Nitro's error handlers, so `error.legacy.ts` cannot see it.
  */
 export default defineNitroPlugin((nitroApp: NitroApp) => {
-  // The renderer reports the error it is about to render, tagged `ssr`. A page
-  // answering a 404 status of its own, or an error reported from elsewhere,
-  // leaves no such report and the page keeps its HTML.
+  // The renderer reports the error it is about to render tagged `ssr` alone.
+  // Every other error it reports carries a second tag, as the one
+  // `useAsyncData` masks does. A page answering a 404 status of its own leaves
+  // no such report and keeps its HTML.
   nitroApp.hooks.hook('error', (_error, { event, tags }) => {
     // Nitro 2 types `tags` loosely, though it passes the array through.
-    if (event && Array.isArray(tags) && tags.includes('ssr')) {
+    if (event && Array.isArray(tags) && tags.length === 1 && tags[0] === 'ssr') {
       event.context[RENDERED_ERROR] = true
     }
   })
