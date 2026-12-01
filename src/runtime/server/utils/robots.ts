@@ -23,8 +23,9 @@ export function robotsTxt(event: AgentRequestEvent): { body: string, headers: Re
   }
   lines.push('Allow: /', '')
 
+  // An agent reads only its own group, so the signal is repeated there.
   for (const userAgent of config.userAgents) {
-    lines.push(`User-agent: ${userAgent}`, 'Allow: /', '')
+    lines.push(`User-agent: ${userAgent}`, ...(contentSignal ? [`Content-Signal: ${contentSignal}`] : []), 'Allow: /', '')
   }
 
   if (config.links.some(link => link.href === '/sitemap.xml')) {

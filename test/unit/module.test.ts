@@ -510,12 +510,44 @@ describe('module setup: companion modules', () => {
     await nuxt.hooks.callHook('robots:config' as never, config as never)
 
     expect(config.groups[0]!.disallow).toEqual(['/admin/', '/docs/5.x/'])
-    // The agent groups stay allow-only: a UA-specific group exempts its agent
-    // from the wildcard rules, which is the intended reading here (search
-    // stays out of the nightly docs, the named agents are still served them).
+    // A UA-specific group exempts its agent from the wildcard rules, so the
+    // agent groups repeat the site's own `/admin/` but not this module's
+    // `disallow` (search stays out of the nightly docs, the named agents are
+    // still served them).
     const agents = config.groups.filter(group => !group.userAgent.includes('*'))
     expect(agents.length).toBeGreaterThan(0)
-    expect(agents.every(group => group.disallow.length === 0)).toBe(true)
+    expect(agents.every(group => group.disallow.join() === '/admin/')).toBe(true)
+  })
+
+  it('keeps the site\'s own wildcard rules and the signal in every agent group', async () => {
+    // Without them an agent group reopens the cart or the account the site
+    // closed: a crawler follows only the most specific group (RFC 9309).
+    const nuxt = await runModule(robots, {}, installLate('@nuxtjs/robots'))
+    const config = { groups: [{ userAgent: ['*'], allow: [], disallow: ['/cart', '/account', ''], comment: [] }] }
+    await nuxt.hooks.callHook('robots:config' as never, config as never)
+
+    const claude = config.groups.find(group => group.userAgent[0] === 'ClaudeBot')
+    expect(claude).toMatchObject({ allow: ['/'], disallow: ['/cart', '/account'], contentSignal: ['search=yes'] })
+  })
+
+  it('keeps the site\'s `Allow` exceptions next to its rules in every agent group', async () => {
+    // `Disallow: /docs/` alone would also close what the site reopened.
+    const nuxt = await runModule(robots, {}, installLate('@nuxtjs/robots'))
+    const config = { groups: [{ userAgent: ['*'], allow: ['/docs/public/'], disallow: ['/docs/'], comment: [] }] }
+    await nuxt.hooks.callHook('robots:config' as never, config as never)
+
+    const claude = config.groups.find(group => group.userAgent[0] === 'ClaudeBot')
+    expect(claude).toMatchObject({ allow: ['/', '/docs/public/'], disallow: ['/docs/'] })
+  })
+
+  it('leaves a blanket `Disallow: /` out of the agent groups', async () => {
+    // Shutting search engines out is what the AI policy opts the agents back into.
+    const nuxt = await runModule(robots, {}, installLate('@nuxtjs/robots'))
+    const config = { groups: [{ userAgent: ['*'], allow: [], disallow: ['/'], comment: [] }] }
+    await nuxt.hooks.callHook('robots:config' as never, config as never)
+
+    const claude = config.groups.find(group => group.userAgent[0] === 'ClaudeBot')
+    expect(claude?.disallow).toEqual([])
   })
 
   it('excludes the raw twins through the sitemap module\'s own hook', async () => {

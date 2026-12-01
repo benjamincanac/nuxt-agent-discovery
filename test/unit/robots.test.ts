@@ -93,7 +93,8 @@ describe.each(Object.keys(variants))('generated robots.txt (%s)', (name) => {
     const body = await variant.handler(event)
 
     expect(body).toContain('User-agent: *\nContent-Signal: search=yes, ai-train=yes\nAllow: /\n')
-    expect(body).toContain('User-agent: ClaudeBot\nAllow: /\n')
+    // An agent reads only its own group, so the signal is repeated there.
+    expect(body).toContain('User-agent: ClaudeBot\nContent-Signal: search=yes, ai-train=yes\nAllow: /\n')
     expect(body).toContain('Sitemap: https://example.com/sitemap.xml')
     expect(headers()).toEqual({ 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=3600' })
   })
@@ -107,8 +108,8 @@ describe.each(Object.keys(variants))('generated robots.txt (%s)', (name) => {
     // The named agents keep their allow-only groups: a specific group exempts
     // its agent from the wildcard rules, which is the deliberate reading (the
     // nightly docs stay out of search while agents may still be served them).
-    expect(body).toContain('User-agent: ClaudeBot\nAllow: /\n')
-    expect(body).not.toContain('User-agent: ClaudeBot\nDisallow')
+    expect(body).toContain('User-agent: ClaudeBot\nContent-Signal: search=yes\nAllow: /\n')
+    expect(body.split('User-agent: ClaudeBot')[1]).not.toContain('Disallow')
   })
 
   it('falls back to the request origin, uncached, without a site URL', async () => {
