@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { describe, expect, it } from 'vitest'
 import { tryResolveModule } from '@nuxt/kit'
-import { escapeMinimarkText, minimarkHandlers } from '../../src/runtime/server/sources/minimark'
+import { escapeMinimarkText, minimarkHandlers, minimarkText } from '../../src/runtime/server/sources/minimark'
 import { prepareDocumentTree } from '../../src/runtime/server/sources/pipeline'
 import type { DocNode } from '../../src/runtime/server/sources/pipeline'
 
@@ -24,10 +24,22 @@ async function parse(markdown: string): Promise<DocNode[]> {
 }
 
 /** What `sources/content.ts` hands back as the page markdown. */
-function render(nodes: DocNode[], format = 'markdown/mdc'): string {
+function render(nodes: DocNode[], format = 'markdown/mdc', written?: ReturnType<typeof minimarkText>): string {
   const handlers = minimarkHandlers(nodes, format)
-  escapeMinimarkText(nodes)
+  escapeMinimarkText(nodes, written)
   return stringify({ type: 'minimark', value: nodes }, { format, handlers })
+}
+
+/** The same with an `agent-discovery:document` hook in between, in the order `sources/content.ts` runs them. */
+function renderHooked(nodes: DocNode[], hook: (nodes: DocNode[]) => unknown, lead: { title?: string, description?: string } = {}): string {
+  const text = minimarkText(nodes)
+  const swapped = hook(nodes)
+  if (Array.isArray(swapped)) {
+    nodes = swapped
+  }
+  const written = minimarkText(nodes, text)
+  prepareDocumentTree(nodes, { ...lead, siteUrl: 'https://example.com' })
+  return render(nodes, 'markdown/mdc', written)
 }
 
 // The playground page holding every construct the raw markdown used to lose.
@@ -186,6 +198,64 @@ describe('content stringify: lead', () => {
     prepareDocumentTree(nodes, { links: [{ label: 'Spaced', to: '/x y' }], siteUrl: 'https://example.com' })
 
     expect(render(nodes)).toBe('Body\n\n---\n\n- [Spaced](https://example.com/x%20y)\n')
+  })
+})
+
+describe('content stringify: text a hook wrote', () => {
+  // What the nuxt/ui docs hook does: a block the stringifier has no handler
+  // for becomes a paragraph holding ready-made markdown.
+  const table = '| Prop | Default |\n| --- | --- |\n| `color` | `"primary" \\| "neutral"` |'
+
+  it('writes the markdown a hook put in a node as is', async () => {
+    const markdown = renderHooked(await parse('Use 2 * 3 here.\n\n::props\n::\n'), (nodes) => {
+      const node = nodes.find(node => node[0] === 'props')!
+      node[0] = 'p'
+      node[1] = {}
+      node[2] = table
+      node.length = 3
+    })
+
+    expect(markdown).toBe(`Use 2 \\* 3 here.\n\n${table}\n`)
+  })
+
+  it('writes a node a hook added as is, around children it kept', async () => {
+    const markdown = renderHooked(await parse('::tip\nA *b* and 2 * 3.\n::\n'), (nodes) => {
+      const tip = nodes[0]!
+      nodes[0] = ['blockquote', {}, ['p', {}, '[!TIP]'], ...tip.slice(2) as DocNode[]]
+    })
+
+    expect(markdown).toBe('> [!TIP]\n> \n> A *b* and 2 \\* 3.\n')
+  })
+
+  it('escapes text a hook moved into a node of its own', async () => {
+    const markdown = renderHooked(await parse('::tip\n2 * 3 here.\n::\n'), (nodes) => {
+      const text = (nodes[0]![2] as DocNode)[2] as string
+      nodes[0] = ['blockquote', {}, ['p', {}, '[!TIP]'], ['p', {}, text]]
+    })
+
+    expect(markdown).toBe('> [!TIP]\n> \n> 2 \\* 3 here.\n')
+  })
+
+  it('writes a tree a hook swapped wholesale as is', () => {
+    const markdown = renderHooked([['p', {}, 'gone']], () => [['p', {}, '**kept** [as is]']])
+
+    expect(markdown).toBe('**kept** [as is]\n')
+  })
+
+  it('still escapes the lead the pipeline adds after the hook', () => {
+    const markdown = renderHooked([['p', {}, 'Body']], (nodes) => {
+      nodes.push(['p', {}, '> [!NOTE]'])
+    }, { title: '<NuxtPage>', description: 'A *b*' })
+
+    expect(markdown).toBe('# \\<NuxtPage>\n\n> A \\*b\\*\n\nBody\n\n> [!NOTE]\n')
+  })
+
+  it('escapes text a hook left alone in a node it changed', async () => {
+    const markdown = renderHooked(await parse('A 2 * 3 c.\n'), (nodes) => {
+      nodes[0]!.push(' See `x`.')
+    })
+
+    expect(markdown).toBe('A 2 \\* 3 c. See `x`.\n')
   })
 })
 

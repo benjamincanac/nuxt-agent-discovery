@@ -534,17 +534,41 @@ function startsLine(node: DocNode | undefined, parent: DocNode | undefined): boo
 }
 
 /**
+ * Every text node of the tree, less the ones in `known`. Read before and after
+ * the `agent-discovery:document` hook, the strings that were not there before
+ * are what the hook wrote. Compared by value, so text the hook only moved
+ * still reads as the page's own. `container` is the root array or a node,
+ * whose children start at `offset`.
+ */
+export function minimarkText(container: unknown[], known?: Set<string>, offset = 0, text = new Set<string>()): Set<string> {
+  for (let index = offset; index < container.length; index++) {
+    const child = container[index]
+    if (typeof child === 'string') {
+      if (!known?.has(child)) {
+        text.add(child)
+      }
+    } else if (Array.isArray(child)) {
+      minimarkText(child, known, 2, text)
+    }
+  }
+  return text
+}
+
+/**
  * Escapes every text node in place, before `minimark/stringify` runs: it has no
  * handler for text. `container` is the root array or a node, whose children
- * start at `offset`.
+ * start at `offset`. The strings in `verbatim` are left as they are: a hook
+ * writes markdown into a text node, which the stringifier puts out as is.
  */
-export function escapeMinimarkText(container: unknown[], offset = 0, node?: DocNode, parent?: DocNode): void {
+export function escapeMinimarkText(container: unknown[], verbatim?: Set<string>, offset = 0, node?: DocNode, parent?: DocNode): void {
   const lineStarts = startsLine(node, parent)
   let atLineStart = lineStarts
   for (let index = offset; index < container.length; index++) {
     const child = container[index]
     if (typeof child === 'string') {
-      container[index] = escapeTextNode(child, atLineStart)
+      if (!verbatim?.has(child)) {
+        container[index] = escapeTextNode(child, atLineStart)
+      }
       atLineStart = lineStarts && child.endsWith('\n')
       continue
     }
@@ -554,7 +578,7 @@ export function escapeMinimarkText(container: unknown[], offset = 0, node?: DocN
     const tag = String(child[0])
     // A table with no GFM form goes out as HTML, where a backslash is literal.
     if (!VERBATIM_TAGS.has(tag) && (tag !== 'table' || gfmTable(child as DocNode))) {
-      escapeMinimarkText(child, 2, child as DocNode, node)
+      escapeMinimarkText(child, verbatim, 2, child as DocNode, node)
     }
     // A task item's checkbox is written as part of the marker.
     atLineStart = lineStarts && (isBlock(child) || (tag === 'input' && atLineStart))

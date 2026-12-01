@@ -6,7 +6,7 @@ import type { H3Event } from 'h3'
 import collections from '#content/manifest'
 import { callServerHook } from '#agent-discovery/server'
 import { getAgentMarkdownFormat, getAgentSiteUrl } from '../utils/agent-discovery'
-import { escapeMinimarkText, minimarkHandlers } from './minimark'
+import { escapeMinimarkText, minimarkHandlers, minimarkText } from './minimark'
 import { frontmatterText, prepareDocumentTree, titleCase } from './pipeline'
 import type { DocNode } from './pipeline'
 import type { AgentContentSource, AgentListEntry, AgentRequestEvent, AgentSectionSelector } from '../../shared/types'
@@ -145,8 +145,12 @@ const source: AgentContentSource = {
     // the tree in place, and `appendRelatedLinks` is not idempotent.
     page = { ...page, body: { ...page.body, value: structuredClone(page.body.value) } }
 
-    // Lets sites transform the tree without replacing the whole source.
+    // Lets sites transform the tree without replacing the whole source. What
+    // the hook writes into a text node is markdown already, so it is told
+    // apart here, before the pipeline adds text of its own that needs escaping.
+    const text = minimarkText(page.body.value as unknown[])
     await callServerHook('agent-discovery:document', event, page)
+    const written = minimarkText(page.body.value as unknown[], text)
 
     // Mutated in place: `page.body` below stringifies this same array. `links`
     // sits at the root or under `meta`, depending on the collection schema.
@@ -162,7 +166,7 @@ const source: AgentContentSource = {
     // on the one option, which `test/e2e/expected.ts` holds them to.
     const format = getAgentMarkdownFormat(event) === 'markdown/html' ? 'markdown/html' : 'markdown/mdc'
     const handlers = minimarkHandlers(page.body.value as unknown as DocNode[], format)
-    escapeMinimarkText(page.body.value as unknown[])
+    escapeMinimarkText(page.body.value as unknown[], written)
 
     return {
       markdown: stringify({ ...page.body, type: 'minimark' }, { format, handlers: handlers as never }),
