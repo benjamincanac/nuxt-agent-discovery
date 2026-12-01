@@ -4,7 +4,7 @@ import type { AgentListEntry, AgentRequestEvent, NegotiationConfig } from '../..
 import { getAgentBase, getAgentSiteUrl, useAgentDiscoveryConfig } from './agent-discovery'
 import { appendAgentResources, generatedIndexPage, getSourcePage } from './document'
 import { normalizeAgentEntries } from './pages'
-import { decodeRequestPath, hasFileExtension, isExcluded, isHomepage, isRawPath, matchRoute, normalizeAgentRoute, normalizePathname, rawDestination, siteServesRaw, twinPage } from '../../shared/negotiation'
+import { decodeRequestPath, encodeAgentRoute, hasFileExtension, isExcluded, isHomepage, isRawPath, matchRoute, normalizeAgentRoute, normalizePathname, rawDestination, siteServesRaw, twinPage } from '../../shared/negotiation'
 
 type LlmsSection = {
   title: string
@@ -136,7 +136,9 @@ function toLink(entry: AgentListEntry, domain: string) {
   return {
     title: entry.title || entry.route,
     description: entry.description,
-    href: withBase(entry.route, domain)
+    // Encoded like the `sitemap.md` links, or a `?` or `#` in the route reads
+    // as a query or a fragment and the twin link drops it.
+    href: withBase(encodeAgentRoute(entry.route), domain)
   }
 }
 
@@ -260,7 +262,9 @@ export function createLlmsBridge() {
           return { ...link, href: withBase(pathname + suffix, domain) }
         }
 
-        const raw = rawDestination(config, route, page)
+        // `twinRoute` hands the page back decoded, while `pathname` is still
+        // encoded. The link and the crawler hint both need the encoded spelling.
+        const raw = rawDestination(config, route, twin ? encodeAgentRoute(twin) : pathname)
         // Prerendering a twin the site serves with its own handler freezes live
         // data at build. The link still points there, the handler answers it.
         if (!siteServesRaw(config, raw)) {
