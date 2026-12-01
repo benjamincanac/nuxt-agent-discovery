@@ -236,7 +236,7 @@ export function vercelMarkdownRoutes(config: NegotiationConfig): VercelRoute[] {
     }
     // `/`'s twin URL is `/index.md`, matching the rewrite loop below.
     if (route.path === '/') {
-      return indexTwin ? [String.raw`/index/?\.md/?`] : []
+      return indexTwin ? [`${excluded}/index/?\\.md/?`] : []
     }
     return [`${escapeEncoded(route.path)}/?\\.md/?`]
   })
@@ -441,7 +441,8 @@ export function vercelMarkdownRoutes(config: NegotiationConfig): VercelRoute[] {
       if (route.path !== '/') {
         routes.push({ src: `^${escapeEncoded(route.path)}/?\\.md/?$`, dest, methods: METHODS })
       } else if (indexTwin) {
-        routes.push({ src: String.raw`^/index/?\.md/?$`, dest, methods: METHODS })
+        // Behind the exclusions like the wildcard twins: the runtime refuses an excluded `/index.md`.
+        routes.push({ src: `^${excluded}/index/?\\.md/?$`, dest, methods: METHODS })
       }
       // The same two guards as the wildcard branch: `/faq.html` reads as an asset
       // and `/mcp` sits behind an excluded prefix, both refused by the runtime.

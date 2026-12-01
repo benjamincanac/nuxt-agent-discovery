@@ -1204,4 +1204,9 @@ describe('vercelMarkdownRoutes: parity with the runtime', () => {
       expectParity(site, paths.flatMap(path => [[path, agent], [path, markdown], [path, {}]] as [string, Headers][]))
     }
   })
+  it('refuses an excluded `/index.md` the same way', () => {
+    const site = createConfig({ routes: [{ path: '/' }, { path: '/docs/**' }], excludePrefixes: [...EXCLUDE_PREFIXES, '/index'] })
+    expectParity(site, ['/index.md', '/index/.md'].map(path => [path, {}] as [string, Headers]))
+    expect(negotiatedRawPath(site, '/index.md')).toBeUndefined()
+  })
 })
