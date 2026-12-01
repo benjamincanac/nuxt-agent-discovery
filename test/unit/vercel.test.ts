@@ -94,7 +94,8 @@ describe('vercelMarkdownRoutes: headers', () => {
       // The 406.
       { Vary: MARKDOWN_VARY },
       { Link: formatLinkHeader(LINKS) },
-      // `/`, rewritten for `Accept` and for the agents.
+      // `/`: the `/index.md` alias, then rewritten for `Accept` and for the agents.
+      undefined,
       undefined,
       undefined,
       // `/docs/**`: the `.md` alias, then the 307 pair of the cached pattern.
@@ -157,9 +158,10 @@ describe('vercelMarkdownRoutes: Vary on the markdown representations', () => {
     expect(matches(markdown!, '/logo.png')).toBe(false)
   })
 
-  it('covers the twin of an exact pattern, and skips the root which has none', () => {
+  it('covers the twin of an exact pattern, and `/index.md` for the root', () => {
     const [, exact] = vercelMarkdownRoutes(createConfig({ routes: [{ path: '/' }, { path: '/changelog' }] }))
     expect(matches(exact!, '/changelog.md')).toBe(true)
+    expect(matches(exact!, '/index.md')).toBe(true)
     expect(matches(exact!, '/.md')).toBe(false)
   })
 
@@ -350,13 +352,13 @@ describe('dropDuplicateLinkRoutes', () => {
 })
 
 describe('vercelMarkdownRoutes: route count', () => {
-  it('emits 3 rewrites per glob pattern and 2 for the exact root, behind the two `Vary` routes', () => {
+  it('emits 3 rewrites per glob pattern and 3 for the exact root, behind the two `Vary` routes', () => {
     const routes = vercelMarkdownRoutes(createConfig())
     expect(rewrites(routes).filter(route => route.dest === '/raw/docs/$1.md')).toHaveLength(3)
-    expect(rewrites(routes).filter(route => route.dest === '/raw/index.md')).toHaveLength(2)
-    // 7 rewrites/headers. The 3 canonical Link routes on the twins sit in the
+    expect(rewrites(routes).filter(route => route.dest === '/raw/index.md')).toHaveLength(3)
+    // 8 rewrites/headers. The 3 canonical Link routes on the twins sit in the
     // `hit` phase, see `vercelTwinLinkRoutes`.
-    expect(routes).toHaveLength(7)
+    expect(routes).toHaveLength(8)
     expect(vercelTwinLinkRoutes(createConfig())).toHaveLength(3)
   })
 
@@ -373,10 +375,10 @@ describe('vercelMarkdownRoutes: route count', () => {
   it('stays O(patterns), never O(pages)', () => {
     const base = createConfig()
     const many = createConfig({ routes: [...base.routes, { path: '/blog/**' }, { path: '/*/docs/**' }] })
-    expect(vercelMarkdownRoutes(base)).toHaveLength(7)
+    expect(vercelMarkdownRoutes(base)).toHaveLength(8)
     expect(vercelTwinLinkRoutes(base)).toHaveLength(3)
     // Each extra glob pattern adds 3 rewrites and 2 canonical Link routes.
-    expect(vercelMarkdownRoutes(many)).toHaveLength(7 + 3 + 3)
+    expect(vercelMarkdownRoutes(many)).toHaveLength(8 + 3 + 3)
     expect(vercelTwinLinkRoutes(many)).toHaveLength(3 + 2 + 2)
     // Nothing in either table depends on the pages behind a pattern.
     expect(JSON.stringify([...vercelMarkdownRoutes(base), ...vercelTwinLinkRoutes(base)])).not.toContain('foo')
@@ -434,10 +436,25 @@ describe('vercelMarkdownRoutes: negotiated rewrites', () => {
   })
 
   it('rewrites the exact root through its explicit raw destination', () => {
-    const root = rewrites(routes).filter(route => route.dest === '/raw/index.md')
+    const root = rewrites(routes).filter(route => route.dest === '/raw/index.md' && route.has)
+    expect(root).toHaveLength(2)
     expect(root.every(route => matches(route, '/'))).toBe(true)
     expect(root.every(route => route.check)).toBe(true)
     expect(matches(root[0]!, '/docs/foo')).toBe(false)
+  })
+
+  it('rewrites `/index.md` as the root twin', () => {
+    const alias = rewrites(routes).find(route => route.dest === '/raw/index.md' && !route.has)
+    expect(alias?.check).toBeUndefined()
+    expect(matches(alias!, '/index.md')).toBe(true)
+    expect(matches(alias!, '/index.md/')).toBe(true)
+    expect(matches(alias!, '/.md')).toBe(false)
+    expect(matches(alias!, '/docs/index.md')).toBe(false)
+  })
+
+  it('leaves `/index.md` to a pattern covering `/index`', () => {
+    const wildcard = rewrites(vercelMarkdownRoutes(createConfig({ routes: [{ path: '/', raw: '/raw/home.md' }, { path: '/**' }] })))
+    expect(wildcard.some(route => matches(route, '/index.md') && route.dest === '/raw/home.md')).toBe(false)
   })
 
   it('rewrites a locale pattern through both wildcards', () => {
@@ -456,7 +473,7 @@ describe('vercelMarkdownRoutes: cached routes', () => {
   const config = createConfig({ cachedRoutes: ['/docs/**'] })
   const routes = vercelMarkdownRoutes(config)
   const docs = routes.filter(route => route.headers?.Location === '/raw/docs/$1.md')
-  const root = routes.filter(route => route.dest === '/raw/index.md')
+  const root = routes.filter(route => route.dest === '/raw/index.md' && route.has)
 
   it('redirects instead of rewriting on a cached pattern', () => {
     expect(docs).toHaveLength(2)
@@ -1182,7 +1199,7 @@ describe('vercelMarkdownRoutes: parity with the runtime', () => {
   })
   it('reads the raw prefix and the `.md` suffix the same way', () => {
     const exact = createConfig({ routes: [{ path: '/' }, { path: '/changelog' }, { path: '/docs/**' }], excludePrefixes: EXCLUDE_PREFIXES })
-    const paths = ['/raw', '/raw/', '/raw/docs/x.md', '/docs/x.md', '/docs/x.md/', '/docs/x/.md', '/docs/.md', '/changelog.md', '/changelog.md/', '/changelog/.md', '/.md']
+    const paths = ['/raw', '/raw/', '/raw/docs/x.md', '/docs/x.md', '/docs/x.md/', '/docs/x/.md', '/docs/.md', '/changelog.md', '/changelog.md/', '/changelog/.md', '/.md', '/index.md', '/index.md/', '/index/.md', '/docs/index.md']
     for (const site of [config, exact]) {
       expectParity(site, paths.flatMap(path => [[path, agent], [path, markdown], [path, {}]] as [string, Headers][]))
     }

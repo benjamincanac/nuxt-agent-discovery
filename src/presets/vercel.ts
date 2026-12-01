@@ -1,7 +1,7 @@
 import { resolve } from 'pathe'
 import { readFile, writeFile } from 'node:fs/promises'
 import { useLogger } from '@nuxt/kit'
-import { compilePattern, encodeAgentRoute, formatLinkHeader, isNegotiablePath, isRawPath, matchRoute, patternsOverlap, rawDestination, ruleCoversPattern, staticPrefix, MARKDOWN_VARY } from '../runtime/shared/negotiation'
+import { compilePattern, encodeAgentRoute, formatLinkHeader, isNegotiablePath, isRawPath, matchRoute, patternsOverlap, rawDestination, rootIndexTwin, ruleCoversPattern, staticPrefix, MARKDOWN_VARY } from '../runtime/shared/negotiation'
 import { appBase } from '../runtime/shared/paths'
 import type { NegotiationConfig } from '../runtime/shared/types'
 
@@ -204,6 +204,7 @@ export function vercelMarkdownRoutes(config: NegotiationConfig): VercelRoute[] {
     ? { type: 'header', key: 'user-agent', value: agentUserAgentPattern(config) }
     : undefined
   const excluded = excludeLookahead(config)
+  const indexTwin = rootIndexTwin(config.routes)
 
   const routes: VercelRoute[] = []
 
@@ -233,8 +234,11 @@ export function vercelMarkdownRoutes(config: NegotiationConfig): VercelRoute[] {
     if (route.path.includes('*')) {
       return [`${excluded}${compilePattern(encodeAgentRoute(route.path)).source.slice(1, -1)}\\.md/?`]
     }
-    // `/` has no `.md` twin URL, matching the rewrite loop below.
-    return route.path === '/' ? [] : [`${escapeEncoded(route.path)}/?\\.md/?`]
+    // `/`'s twin URL is `/index.md`, matching the rewrite loop below.
+    if (route.path === '/') {
+      return indexTwin ? [String.raw`/index/?\.md/?`] : []
+    }
+    return [`${escapeEncoded(route.path)}/?\\.md/?`]
   })
   // Keyed on the registered link, not on this module serving the route: a site
   // serving its own `/sitemap.md` through `discovery.links` needs the label too.
@@ -436,6 +440,8 @@ export function vercelMarkdownRoutes(config: NegotiationConfig): VercelRoute[] {
       const dest = encodeAgentRoute(rawDestination(config, route, route.path))
       if (route.path !== '/') {
         routes.push({ src: `^${escapeEncoded(route.path)}/?\\.md/?$`, dest, methods: METHODS })
+      } else if (indexTwin) {
+        routes.push({ src: String.raw`^/index/?\.md/?$`, dest, methods: METHODS })
       }
       // The same two guards as the wildcard branch: `/faq.html` reads as an asset
       // and `/mcp` sits behind an excluded prefix, both refused by the runtime.

@@ -164,6 +164,30 @@ function matchRequestRoute(routes: AgentRoute[], pathname: string): AgentRoute |
   return matchRoute(routes, decodeRequestPath(pathname))
 }
 
+/**
+ * Whether `/index.md` stands for `/`: the root's twin URL, as `/.md` is none
+ * anyone writes. Only when no pattern covers `/index` already, which keeps the
+ * wildcard sites on the twin that pattern names.
+ */
+export function rootIndexTwin(routes: AgentRoute[]): boolean {
+  return !matchRoute(routes, '/index') && !!matchRoute(routes, '/')
+}
+
+/**
+ * The page an explicit `.md` URL is the twin of, with the route covering it,
+ * or `undefined` when none does.
+ */
+export function twinPage(config: Pick<NegotiationConfig, 'routes'>, pathname: string): { page: string, route: AgentRoute } | undefined {
+  // `/docs/x/.md` is the `/docs/x` twin, as the CDN never captures the slash.
+  const base = normalizePathname(pathname.slice(0, -3))
+  if (base.length <= 1) {
+    return undefined
+  }
+  const page = base === '/index' && rootIndexTwin(config.routes) ? '/' : base
+  const route = matchRequestRoute(config.routes, page)
+  return route ? { page, route } : undefined
+}
+
 /** Everything before the first wildcard: `/docs/**` → `/docs/`, `/` → `/`. */
 export function staticPrefix(pattern: string): string {
   return pattern.split('*')[0]!
@@ -378,13 +402,8 @@ export function negotiatedRawPath(config: NegotiationConfig, path: string, optio
   // An explicit `.md` twin is a markdown request whatever the headers say. Not
   // routed through `negotiableRoute`, which would read the suffix as an asset.
   if (pathname.endsWith('.md')) {
-    // `/docs/x/.md` is the `/docs/x` twin, as the CDN never captures the slash.
-    const base = normalizePathname(pathname.slice(0, -3))
-    if (base.length <= 1) {
-      return undefined
-    }
-    const route = matchRequestRoute(config.routes, base)
-    return route ? rawDestination(config, route, base) : undefined
+    const twin = twinPage(config, pathname)
+    return twin ? rawDestination(config, twin.route, twin.page) : undefined
   }
 
   if (!acceptsMarkdown(options.accept) && !isAgentUserAgent(config, options.userAgent)) {
