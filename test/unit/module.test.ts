@@ -1138,8 +1138,7 @@ describe('module setup: content source', () => {
     expect(nuxt.options.nitro.alias?.['#agent-discovery/source']).toMatch(/agent-source$/)
   })
 
-  it('keeps the v4 virtual source out of the aliases Nuxt writes to the tsconfig paths', async () => {
-    // A non-relative path there fails `nuxt typecheck` with TS5090.
+  it('keeps the v4 source out of the aliases Nuxt writes to the tsconfig paths', async () => {
     const modulesDir = join(mkdtempSync(join(tmpdir(), 'agent-discovery-content-v4-')), 'node_modules')
     const contentDir = join(modulesDir, '@nuxt', 'content')
     mkdirSync(join(contentDir, 'dist'), { recursive: true })

@@ -395,8 +395,8 @@ export default defineNuxtModule<ModuleOptions>({
     }
     nuxt.options.nitro.alias = defu(nuxt.options.nitro.alias, {
       ...sourceAlias,
-      // Nitro-only: Nuxt copies its aliases into the tsconfig `paths`.
-      // There the v4 virtual id fails `nuxt typecheck` with TS5090.
+      // Nitro-only: only server code imports it, and on v4 it re-exports a
+      // virtual id that only Nitro resolves.
       '#agent-discovery/source': sourcePath || resolve('./runtime/server/sources/none'),
       ...aliases
     })
