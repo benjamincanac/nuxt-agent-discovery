@@ -1,6 +1,6 @@
 import { createError, getRequestURL, useRuntimeConfig, useServerHooks } from 'nuxt/server'
 import type { NuxtErrorDetails, RequestEvent } from 'nuxt/server'
-import { DOCUMENT_ALLOW, isDocumentMethod } from './methods'
+import { DOCUMENT_ALLOW, documentOptions, isDocumentMethod } from './methods'
 import { withoutAppBase } from '../../shared/paths'
 import type { AgentRequestEvent } from '../../shared/types'
 
@@ -30,13 +30,23 @@ export function getRequestPath(event: AgentRequestEvent): string {
   return withoutAppBase(pathname, useRuntimeConfig().app?.baseURL) + search
 }
 
-/** Throws a 405 unless a document route answers the request's method. */
-export function assertDocumentMethod(event: AgentRequestEvent): void {
-  if (!isDocumentMethod((event as RequestEvent).req.method)) {
-    // On the error rather than the response: h3 v2 builds an error response
-    // from the error's own headers and drops the ones set on the event.
-    throw createError({ status: 405, statusText: 'Method Not Allowed', headers: { Allow: DOCUMENT_ALLOW } } as NuxtErrorDetails)
+/**
+ * The answer to a method a document route has no document for, which the
+ * route returns as is: the empty 204 for `OPTIONS`, a thrown 405 for the rest.
+ * Nothing for GET and HEAD.
+ */
+export function answerDocumentMethod(event: AgentRequestEvent): Response | undefined {
+  const { method } = (event as RequestEvent).req
+  if (isDocumentMethod(method)) {
+    return
   }
+  const options = documentOptions(method)
+  if (options) {
+    return options
+  }
+  // On the error rather than the response: h3 v2 builds an error response
+  // from the error's own headers and drops the ones set on the event.
+  throw createError({ status: 405, statusText: 'Method Not Allowed', headers: { Allow: DOCUMENT_ALLOW } } as NuxtErrorDetails)
 }
 
 /**

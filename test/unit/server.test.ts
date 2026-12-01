@@ -1,12 +1,13 @@
 import { describe, it, expect } from 'vitest'
 import type { H3Event } from 'h3'
+import { createApp, defineEventHandler, setResponseHeaders, toWebHandler } from 'h3'
 
 /**
  * The request path the `nuxt/server` variants read. Nitro 3 keeps a build-time
  * `app.baseURL` on the request URL where Nitro 2's `event.path` had it
  * stripped, so a page under the base would otherwise miss every route pattern.
  */
-const { getRequestPath } = await import('../../src/runtime/server/utils/server')
+const { answerDocumentMethod, getRequestPath } = await import('../../src/runtime/server/utils/server')
 const { setRuntimeConfig } = await import('./nitro.stub')
 
 function path(url: string, baseURL?: string): string {
@@ -58,5 +59,66 @@ describe('getRequestPath on Nitro 2', () => {
 
   it('reads a leading `//` as a path, not a host', () => {
     expect(legacyPath('//evil.example/docs', '//evil.example/docs')).toBe('/evil.example/docs')
+  })
+})
+
+/**
+ * The methods a document route answers besides GET and HEAD. Nitro hands a
+ * route without a method every one of them, a CORS preflight included when the
+ * route rule only sets the headers.
+ */
+function method(name: string): Response | undefined {
+  const url = 'https://example.com/sitemap.md'
+  return answerDocumentMethod({ req: new Request(url, { method: name }), url: new URL(url), res: { headers: new Headers() }, context: {} })
+}
+
+describe('answerDocumentMethod', () => {
+  it('answers OPTIONS with an empty 204 naming the methods', () => {
+    const answer = method('OPTIONS')
+
+    expect(answer?.status).toBe(204)
+    expect(answer?.body).toBeNull()
+    expect(answer?.headers.get('allow')).toBe('GET, HEAD, OPTIONS')
+  })
+
+  it('leaves GET and HEAD to the route', () => {
+    expect(method('GET')).toBeUndefined()
+    expect(method('HEAD')).toBeUndefined()
+  })
+})
+
+describe('answerDocumentMethod on Nitro 2', () => {
+  // The app as Nitro 2 builds it: the route rules set their headers, then the
+  // route runs whatever the method.
+  const app = createApp()
+  app.use(defineEventHandler((event) => {
+    setResponseHeaders(event, { 'access-control-allow-origin': '*' })
+  }))
+  app.use('/sitemap.md', defineEventHandler(event => legacy.answerDocumentMethod(event) || '# Sitemap'))
+  const handle = toWebHandler(app)
+
+  function send(name: string, headers: Record<string, string> = {}): Promise<Response> {
+    return handle(new Request('http://localhost/sitemap.md', { method: name, headers }))
+  }
+
+  it('answers a CORS preflight with an empty 204, keeping the headers a route rule set', async () => {
+    const response = await send('OPTIONS', { 'origin': 'https://app.example.com', 'access-control-request-method': 'GET' })
+
+    expect(response.status).toBe(204)
+    expect(await response.text()).toBe('')
+    expect(response.headers.get('allow')).toBe('GET, HEAD, OPTIONS')
+    expect(response.headers.get('access-control-allow-origin')).toBe('*')
+  })
+
+  it('refuses any other method with a 405 naming the same methods', async () => {
+    const response = await send('POST')
+
+    expect(response.status).toBe(405)
+    expect(response.headers.get('allow')).toBe('GET, HEAD, OPTIONS')
+  })
+
+  it('leaves GET and HEAD to the route', async () => {
+    expect(await send('GET').then(response => response.text())).toBe('# Sitemap')
+    expect((await send('HEAD')).status).toBe(200)
   })
 })

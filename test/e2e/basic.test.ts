@@ -258,13 +258,23 @@ describe('discovery documents', () => {
 })
 
 describe('methods on the document routes', () => {
-  it('refuses anything but GET and HEAD with a 405 naming both', async () => {
+  it('refuses any other method with a 405 naming the ones it answers', async () => {
     for (const path of ['/raw/docs/getting-started.md', '/sitemap.md', '/.well-known/api-catalog', '/robots.txt', '/.well-known/mcp/server-card.json', '/.well-known/skills/index.json', '/.well-known/skills/basic-site/SKILL.md']) {
       const response = await fetch(path, { method: 'POST' })
 
       expect(response.status, path).toBe(405)
-      expect(response.headers.get('allow'), path).toBe('GET, HEAD')
+      expect(response.headers.get('allow'), path).toBe('GET, HEAD, OPTIONS')
       expect(await response.text(), path).not.toContain('# Getting Started')
+    }
+  })
+
+  it('answers OPTIONS with an empty 204 naming the methods', async () => {
+    for (const path of ['/raw/docs/getting-started.md', '/sitemap.md', '/.well-known/api-catalog', '/robots.txt', '/.well-known/mcp/server-card.json', '/.well-known/skills/index.json', '/.well-known/skills/basic-site/SKILL.md']) {
+      const response = await fetch(path, { method: 'OPTIONS', headers: { 'Origin': 'https://app.example.com', 'Access-Control-Request-Method': 'GET' } })
+
+      expect(response.status, path).toBe(204)
+      expect(response.headers.get('allow'), path).toBe('GET, HEAD, OPTIONS')
+      expect(await response.text(), path).toBe('')
     }
   })
 
