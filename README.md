@@ -116,7 +116,7 @@ export default defineNuxtConfig({
 | `/.well-known/skills/index.json` and `/.well-known/skills/**` | at least one valid skill is found |
 | `/robots.txt` | `robots.aiPolicy`, and neither `@nuxtjs/robots` nor a static `public/robots.txt` |
 
-Behind a server, these routes answer `GET` and `HEAD` only, and any other method gets a 405 with `Allow: GET, HEAD`. On a fully static build the host answers other methods.
+Behind a server, these routes answer `GET` and `HEAD`. `OPTIONS` gets an empty 204, which a CORS preflight needs on a site that sets the headers, and any other method gets a 405, both with `Allow: GET, HEAD, OPTIONS`. On a fully static build the host answers other methods.
 
 `/llms.txt` and `/llms-full.txt` belong to `nuxt-llms`; this module feeds them but never registers them.
 
@@ -150,6 +150,8 @@ export default defineNitroPlugin((nitroApp) => {
   })
 })
 ```
+
+Text the hook leaves alone or moves is escaped on the way out. A string it writes goes out as is, so a block the stringifier has no handler for can be replaced by a paragraph holding its markdown.
 
 On v4, which serves comark trees, the same detection wires v4's server `content` instance to the comark adapter below, so a v4 site needs no source file of its own. The raw twins and `/sitemap.md` are prerendered as on v3, and listings match v3 too: pages take their frontmatter title, and `llms.txt` groups them by collection when no section names them. Otherwise the comark adapter's rules apply: `agent-discovery:document` receives comark's `ContentFile`, and a `llms.sections` entry selects pages with `navigation` rather than `contentCollection`.
 
