@@ -495,6 +495,14 @@ export default defineNuxtModule<ModuleOptions>({
           : []
         nitroConfig.errorHandler = [errorHandler, ...handlers]
       })
+      // With inline error rendering the renderer answers a page error itself and
+      // the handler above never sees it, so a plugin rewrites that answer.
+      // Read at `modules:done`, once a module could still have set the flag.
+      nuxt.hook('modules:done', () => {
+        if ((nuxt.options.experimental as { inlineErrorRendering?: boolean } | undefined)?.inlineErrorRendering) {
+          addNitroPlugin(serverVariant('plugins/inline-errors', 'nitro3'))
+        }
+      })
       // Prepending is not enough: a module registered later whose
       // `nitro:config` hook also prepends lands ahead (evlog does, and ends
       // agent errors as JSON). Re-sort once every hook has run; the markdown

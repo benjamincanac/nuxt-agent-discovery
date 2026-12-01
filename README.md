@@ -50,7 +50,7 @@ In this order:
 
 Exclusions never negotiate: `/_`, `/api/`, `/mcp/`, `/.well-known/`, the raw prefix itself, and any path whose last segment is dotted (assets, `_payload.json`, images). A dotted segment followed by a slash, like `/docs/3.x/`, is a page.
 
-Errors follow the same idea but browsers are protected: a `fetch()` call keeps the HTML or JSON error it was written against, and an explicit `Accept: text/html` or `application/json` is honored unless the client is a known agent. Everything else, curl, an empty `Accept`, a navigation, gets the markdown error body.
+Errors follow the same idea but browsers are protected: a `fetch()` call keeps the HTML or JSON error it was written against, and an explicit `Accept: text/html` or `application/json` is honored unless the client is a known agent. Everything else, curl, an empty `Accept`, a navigation, gets the markdown error body. That holds with `experimental.inlineErrorRendering` too, the default under `compatibilityVersion: 5`, where Nuxt renders page errors itself. A page that answers a 4xx status on its own, without throwing, keeps its HTML.
 
 ### Strict content negotiation
 
