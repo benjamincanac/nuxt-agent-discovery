@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { dropDuplicateLinkRoutes, joinAlternatives, setupVercelPreset, vercelMarkdownRoutes, vercelTwinLinkRoutes } from '../../src/presets/vercel'
+import { dropDuplicateLinkRoutes, dropHomepageLinkRule, joinAlternatives, setupVercelPreset, vercelMarkdownRoutes, vercelTwinLinkRoutes } from '../../src/presets/vercel'
 import type { VercelHandle, VercelRoute } from '../../src/presets/vercel'
 import { acceptsMarkdown, formatLinkHeader, negotiatedRawPath, notAcceptable, MARKDOWN_VARY } from '../../src/runtime/shared/negotiation'
 import { EXCLUDE_PREFIXES } from '../../src/defaults'
@@ -117,6 +117,27 @@ describe('setupVercelPreset', () => {
     setupVercelPreset(nitro({}), config)
 
     expect(config.cdnRoutes).toBe(true)
+  })
+
+  // The function applied the rule and the CDN added the `^/$` route on top,
+  // so a server-rendered homepage answered with the link set twice.
+  it('leaves the homepage `Link` to the CDN route, at runtime too', () => {
+    const config = createConfig({ links: LINKS })
+    const linkHeader = formatLinkHeader(LINKS)
+    const routeRules: Record<string, object | undefined> = { '/': { headers: { Link: linkHeader } } }
+    const runtimeRules: Record<string, object | undefined> = { '/': { headers: { Link: linkHeader } } }
+    setupVercelPreset(nitro({ routeRules, runtimeConfig: { nitro: { routeRules: runtimeRules } } }), config)
+
+    expect(routeRules['/']).toEqual({})
+    expect(runtimeRules['/']).toEqual({})
+  })
+
+  it('keeps the rule where no CDN route replaces it', () => {
+    const linkHeader = formatLinkHeader(LINKS)
+    const routeRules: Record<string, object | undefined> = { '/': { headers: { Link: linkHeader } } }
+    setupVercelPreset(nitro({ preset: 'node-server', routeRules }), createConfig({ links: LINKS }))
+
+    expect(routeRules['/']).toEqual({ headers: { Link: linkHeader } })
   })
 
   it.each([
@@ -287,6 +308,31 @@ describe('vercelMarkdownRoutes: Link', () => {
     // The canonical/alternate pairs on the twins stay; only the homepage
     // discovery route is keyed on the registry.
     expect(routes.filter(route => route.src === '^/$' && route.headers?.Link)).toHaveLength(0)
+  })
+})
+
+describe('dropHomepageLinkRule', () => {
+  const linkHeader = formatLinkHeader(LINKS)
+
+  it('takes our copy off the `/` rule and keeps the rest of it', () => {
+    const routeRules: Record<string, object | undefined> = { '/': { headers: { 'Link': linkHeader, 'X-Custom': '1' }, cache: { maxAge: 60 } } }
+    dropHomepageLinkRule(routeRules, linkHeader)
+
+    expect(routeRules['/']).toEqual({ headers: { 'X-Custom': '1' }, cache: { maxAge: 60 } })
+  })
+
+  it('drops the headers it leaves empty', () => {
+    const routeRules: Record<string, object | undefined> = { '/': { headers: { link: linkHeader } } }
+    dropHomepageLinkRule(routeRules, linkHeader)
+
+    expect(routeRules['/']).toEqual({})
+  })
+
+  it('keeps a `Link` the site set itself', () => {
+    const routeRules: Record<string, object | undefined> = { '/': { headers: { Link: '</humans.txt>; rel="author"' } } }
+    dropHomepageLinkRule(routeRules, linkHeader)
+
+    expect(routeRules['/']).toEqual({ headers: { Link: '</humans.txt>; rel="author"' } })
   })
 })
 

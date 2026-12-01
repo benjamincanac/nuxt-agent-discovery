@@ -17,6 +17,7 @@ interface PresetNitro {
     baseURL: string
     output: { dir: string }
     routeRules: Record<string, object | undefined>
+    runtimeConfig?: { nitro?: { routeRules?: Record<string, object | undefined> } }
   }
   hooks: { hook: (name: 'compiled', fn: () => Promise<void>) => unknown }
 }
@@ -556,6 +557,27 @@ export function dropDuplicateLinkRoutes(routes: (VercelRoute | VercelHandle)[], 
 }
 
 /**
+ * The function applies the `/` route rule itself, and the CDN adds the `^/$`
+ * route on top of its response, so a server-rendered homepage carried the link
+ * set twice in one header. The preset route covers every response on `/`, the
+ * redirects, the rewrites and the HTML, so the rule loses its copy. Same exact
+ * match as `dropDuplicateLinkRoutes`.
+ */
+export function dropHomepageLinkRule(routeRules: Record<string, object | undefined> | undefined, linkHeader: string): void {
+  const rule = routeRules?.['/'] as { headers?: Record<string, string> } | undefined
+  if (!linkHeader || !rule?.headers) {
+    return
+  }
+  const headers = Object.fromEntries(Object.entries(rule.headers)
+    .filter(([name, value]) => name.toLowerCase() !== 'link' || value !== linkHeader))
+  if (Object.keys(headers).length) {
+    rule.headers = headers
+  } else {
+    delete rule.headers
+  }
+}
+
+/**
  * Patches the Vercel Build Output config after Nitro compiles. We edit
  * `.vercel/output/config.json` (Build Output API v3), not `vercel.json`, which
  * has a different schema. https://vercel.com/docs/build-output-api/configuration
@@ -573,6 +595,11 @@ export function setupVercelPreset(nitro: PresetNitro, config: NegotiationConfig,
   }
   // The runtime labels a cached page's HTML for the routes emitted below.
   config.cdnRoutes = true
+  // Nitro 2 hands the runtime its own reference to the rules, Nitro 3 bundles
+  // them from the options, so both lose the copy.
+  const linkHeader = config.linkHeader ? formatLinkHeader(config.links) : ''
+  dropHomepageLinkRule(nitro.options.routeRules, linkHeader)
+  dropHomepageLinkRule(nitro.options.runtimeConfig?.nitro?.routeRules, linkHeader)
   nitro.hooks.hook('compiled', async () => {
     // The last read of the rule table before it decides rewrite or 307: an
     // inline `defineRouteRules({ isr })` only lands on it during the Nuxt build,
