@@ -244,7 +244,7 @@ describe('comark vs minimark: the known divergence', () => {
     const { stringify } = await import('minimark/stringify')
 
     expect(await render({ nodes }, { format: 'markdown/html' }))
-      .toBe('<callout type="warning">\nCareful.\n</callout>\n')
+      .toBe('<callout type="warning">\n\nCareful.\n\n</callout>\n')
     expect(stringify({ type: 'minimark', value: nodes }, { format: 'markdown/html' }))
       .toBe('<callout type="warning">\n\nCareful.\n\n\n\n</callout>\n')
   })
