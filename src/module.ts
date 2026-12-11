@@ -216,6 +216,38 @@ async function resolveMcpToolkitMajor(nuxt: Nuxt): Promise<number | undefined> {
   return undefined
 }
 
+/** What this module reads off `@nuxtjs/mcp-toolkit`'s options, a subset of them. */
+interface McpModuleOptions {
+  route?: string
+  servers?: Record<string, { route?: string } | undefined>
+}
+
+function mcpOptions(nuxt: Nuxt): McpModuleOptions {
+  const entry = nuxt.options.modules?.find(module => Array.isArray(module) && module[0] === '@nuxtjs/mcp-toolkit')
+  const inline = Array.isArray(entry) ? entry[1] as McpModuleOptions | undefined : undefined
+  return defu(inline || {}, (nuxt.options as { mcp?: McpModuleOptions }).mcp || {})
+}
+
+/** Local MCP endpoint routes that should stay out of markdown negotiation. */
+function mcpExcludedRoutes(nuxt: Nuxt, cardEndpoint?: string): string[] {
+  const routes: string[] = []
+  if (hasActiveNuxtModule(nuxt, '@nuxtjs/mcp-toolkit', 'mcp')) {
+    const mcp = mcpOptions(nuxt)
+    const baseRoute = mcp.route || '/mcp'
+    if (mcp.servers && Object.keys(mcp.servers).length) {
+      for (const [key, server] of Object.entries(mcp.servers)) {
+        routes.push(server?.route ?? (key === 'default' ? baseRoute : `${withoutTrailingSlash(baseRoute)}/${key}`))
+      }
+    } else {
+      routes.push(baseRoute)
+    }
+  }
+  if (cardEndpoint && cardEndpoint.startsWith('/') && !cardEndpoint.startsWith('//')) {
+    routes.push(cardEndpoint)
+  }
+  return routes
+}
+
 /** What this module reads off the `nuxt-llms` options, a subset of them. */
 interface LlmsOptions {
   domain?: string
@@ -999,6 +1031,16 @@ export {}
       // `discovery.links` gets the exclusion too.
       if (config.links.some(link => link.href === '/sitemap.md') && !config.excludePrefixes.includes('/sitemap.md')) {
         config.excludePrefixes.push('/sitemap.md')
+      }
+
+      // `/mcp/` covers the default endpoint, so a server mounted elsewhere
+      // (via `mcp.route`, `mcp.servers.*.route`, or `discovery.mcpServerCard`)
+      // would otherwise negotiate as a page and rewrite to a 404 raw twin.
+      for (const route of mcpExcludedRoutes(nuxt, options.discovery?.mcpServerCard ? options.discovery.mcpServerCard.endpoint : undefined)) {
+        const normalized = withoutTrailingSlash(withLeadingSlash(route.split(/[?#]/, 1)[0]?.trim() || ''))
+        if (normalized && normalized !== '/' && !isExcluded(normalized, config)) {
+          config.excludePrefixes.push(`${normalized}/`)
+        }
       }
 
       /* ----------------------------- route rules ---------------------------- */

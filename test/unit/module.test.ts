@@ -661,6 +661,50 @@ describe('module setup: companion modules', () => {
 
     expect(nuxt.options.nitro.alias?.['#agent-discovery/mcp']).toContain('mcp/none')
   })
+
+  it('auto-excludes custom MCP routes from markdown negotiation', async () => {
+    const customSingle = await runModule({}, {}, (nuxt) => {
+      installLate('@nuxtjs/mcp-toolkit', '1.0.0-beta.6')(nuxt)
+      Object.assign(nuxt.options, { mcp: { route: '/ai' } })
+    })
+    const singleConfig = customSingle.options.runtimeConfig.agentDiscovery as NegotiationConfig
+    expect(singleConfig.excludePrefixes).toContain('/ai/')
+
+    const multiServer = await runModule({}, {}, (nuxt) => {
+      installLate('@nuxtjs/mcp-toolkit', '1.0.0-beta.6')(nuxt)
+      Object.assign(nuxt.options, {
+        mcp: {
+          servers: {
+            default: {},
+            docs: { route: '/docs-mcp' }
+          }
+        }
+      })
+    })
+    const multiConfig = multiServer.options.runtimeConfig.agentDiscovery as NegotiationConfig
+    expect(multiConfig.excludePrefixes).toContain('/docs-mcp/')
+    // `/mcp/` already covers the default server without duplicating it.
+    expect(multiConfig.excludePrefixes.filter(prefix => prefix === '/mcp/')).toHaveLength(1)
+
+    const cardOnly = await runModule({
+      discovery: { mcpServerCard: { endpoint: '/custom-mcp', name: 'Custom' } }
+    })
+    const cardConfig = cardOnly.options.runtimeConfig.agentDiscovery as NegotiationConfig
+    expect(cardConfig.excludePrefixes).toContain('/custom-mcp/')
+
+    const disabled = await runModule({}, {}, (nuxt) => {
+      installLate('@nuxtjs/mcp-toolkit', '1.0.0-beta.6')(nuxt)
+      Object.assign(nuxt.options, { mcp: { enabled: false, route: '/ai' } })
+    })
+    const disabledConfig = disabled.options.runtimeConfig.agentDiscovery as NegotiationConfig
+    expect(disabledConfig.excludePrefixes).not.toContain('/ai/')
+
+    const externalCard = await runModule({
+      discovery: { mcpServerCard: { endpoint: 'https://mcp.example.com/ai', name: 'External' } }
+    })
+    const externalConfig = externalCard.options.runtimeConfig.agentDiscovery as NegotiationConfig
+    expect(externalConfig.excludePrefixes).not.toContain('/ai/')
+  })
 })
 
 describe('module setup: i18n homepages', () => {
