@@ -29,11 +29,28 @@ declare module '#agent-discovery-virtual/prerendered' {
 
 /** `@nuxtjs/mcp-toolkit`'s listing API when the site runs it, `null` otherwise. */
 declare module '#agent-discovery/mcp' {
-  export const listMcpDefinitions: ((options?: { event?: import('h3').H3Event }) => Promise<{
+  export const listMcpDefinitions: ((options?: { event?: import('h3').H3Event, endpoint?: string }) => Promise<{
     tools: { name: string, description?: string, group?: string }[]
     resources: { name: string, uri?: string, description?: string, group?: string }[]
     prompts: { name: string, description?: string, group?: string }[]
-  }>) | null
+  } | null>) | null
+}
+
+/**
+ * `@nuxtjs/mcp-toolkit` 1.x's generated server barrel, declared for the
+ * module's own type-check when devDependencies pin 0.x. A 1.x site resolves
+ * the real declaration from the toolkit.
+ */
+declare module '@nuxtjs/mcp-toolkit/servers' {
+  export const mcp: {
+    definitions?: readonly {
+      kind: 'tool' | 'resource' | 'prompt' | 'event'
+      name: string
+      description?: string
+      uri?: string
+      group?: string
+    }[]
+  }
 }
 
 declare module 'comark/render' {

@@ -1,4 +1,5 @@
 import { existsSync, readdirSync, statSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import {
   addImports,
   addTypeTemplate,
@@ -10,10 +11,11 @@ import {
   hasNuxtModule,
   resolvePath,
   resolveServerVariant,
+  tryResolveModule,
   useLogger
 } from '@nuxt/kit'
 import { defu } from 'defu'
-import { join, resolve as resolveDir } from 'pathe'
+import { dirname, join, resolve as resolveDir } from 'pathe'
 import { decodePath, withLeadingSlash, withoutTrailingSlash } from 'ufo'
 import { AGENT_USER_AGENTS, EXCLUDE_PREFIXES } from './defaults'
 import { mcpExcludedGroups } from './runtime/shared/defaults'
@@ -180,6 +182,38 @@ function hasActiveNuxtModule(nuxt: Nuxt, name: string, configKey: string): boole
   }
   const moduleOptions = (nuxt.options as unknown as Record<string, false | { enabled?: boolean } | undefined>)[configKey]
   return moduleOptions !== false && moduleOptions?.enabled !== false
+}
+
+/**
+ * Major version of the active `@nuxtjs/mcp-toolkit` module. Checked on the
+ * installed module meta first so a workspace or monorepo override wins, then
+ * read from `package.json` beside the resolved entry (the package exports no
+ * `./package.json`).
+ */
+async function resolveMcpToolkitMajor(nuxt: Nuxt): Promise<number | undefined> {
+  const installed = nuxt.options._installedModules?.find(module => module.meta?.name === '@nuxtjs/mcp-toolkit')
+  const metaVersion = installed?.meta?.version
+  if (typeof metaVersion === 'string') {
+    const major = Number.parseInt(metaVersion, 10)
+    if (!Number.isNaN(major)) {
+      return major
+    }
+  }
+  const entry = await tryResolveModule('@nuxtjs/mcp-toolkit', nuxt.options.modulesDir)
+  if (!entry) {
+    return undefined
+  }
+  for (let dir = dirname(entry); dir !== dirname(dir); dir = dirname(dir)) {
+    const manifest = join(dir, 'package.json')
+    if (existsSync(manifest)) {
+      const { name, version } = JSON.parse(await readFile(manifest, 'utf8')) as { name?: string, version?: string }
+      if (name === '@nuxtjs/mcp-toolkit' && version) {
+        const major = Number.parseInt(version, 10)
+        return Number.isNaN(major) ? undefined : major
+      }
+    }
+  }
+  return undefined
 }
 
 /** What this module reads off the `nuxt-llms` options, a subset of them. */
@@ -384,7 +418,7 @@ export default defineNuxtModule<ModuleOptions>({
     }
 
     // `@nuxtjs/mcp-toolkit` is detected, never depended on: the alias starts
-    // on the stub and `modules:done` swaps it.
+    // on the stub and `modules:done` swaps it when a server card is enabled.
     const aliases = {
       '#agent-discovery/comark': resolve('./runtime/server/sources/comark'),
       '#agent-discovery/mcp': resolve('./runtime/server/mcp/none'),
@@ -411,14 +445,18 @@ export default defineNuxtModule<ModuleOptions>({
     // through `moduleDependencies` (as `@nuxtjs/seo` does) installs after
     // every listed module's `setup()`. Nitro resolves the alias table later
     // still, so swapping the entry here lands.
-    nuxt.hook('modules:done', () => {
-      // Under `nuxt generate` the toolkit registers none of its virtual
-      // modules, and aliasing the real re-export then fails the Nitro build.
-      if (staticBuild || !hasActiveNuxtModule(nuxt, '@nuxtjs/mcp-toolkit', 'mcp')) {
+    nuxt.hook('modules:done', async () => {
+      // Only needed when serving the MCP server card. Under `nuxt generate` the
+      // toolkit registers none of its virtual modules, and aliasing a live
+      // adapter would fail the Nitro build.
+      if (staticBuild || !options.discovery?.mcpServerCard || !hasActiveNuxtModule(nuxt, '@nuxtjs/mcp-toolkit', 'mcp')) {
         return
       }
 
-      const definitions = resolve('./runtime/server/mcp/definitions')
+      const major = await resolveMcpToolkitMajor(nuxt)
+      const definitions = resolve(major !== undefined && major >= 1
+        ? './runtime/server/mcp/definitions-v1'
+        : './runtime/server/mcp/definitions')
       const nitroAlias = nuxt.options.nitro.alias ||= {}
       nitroAlias['#agent-discovery/mcp'] = definitions
       nuxt.options.alias['#agent-discovery/mcp'] = definitions

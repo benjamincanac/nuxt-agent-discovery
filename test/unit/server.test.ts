@@ -60,6 +60,22 @@ describe('getRequestPath on Nitro 2', () => {
   it('reads a leading `//` as a path, not a host', () => {
     expect(legacyPath('//evil.example/docs', '//evil.example/docs')).toBe('/evil.example/docs')
   })
+
+  it('reads an h3 v2 web event without touching `event.node`', () => {
+    // `@nuxtjs/mcp-toolkit` 1.x passes an h3 v2 event to tool handlers even on
+    // Nitro 2, where `event.node` is absent in test clients and edge runtimes.
+    setRuntimeConfig({ app: { baseURL: '/docs/' }, agentDiscovery: { siteUrl: '' } })
+    const webEvent = {
+      req: new Request('https://example.com/docs/guide?x=1'),
+      url: new URL('https://example.com/docs/guide?x=1'),
+      res: { headers: new Headers() },
+      context: {}
+    }
+
+    expect(legacy.getRequestOrigin(webEvent)).toBe('https://example.com')
+    expect(legacy.getRequestPath(webEvent)).toBe('/guide?x=1')
+    expect(legacy.useServerConfig(webEvent)).toMatchObject({ app: { baseURL: '/docs/' } })
+  })
 })
 
 /**
