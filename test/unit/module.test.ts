@@ -53,7 +53,7 @@ function createNuxt(routeRules: Record<string, unknown> = {}) {
       extensions: ['.js', '.mjs', '.ts'],
       modulesDir: [fileURLToPath(new URL('../../node_modules', import.meta.url))],
       modules: [],
-      _installedModules: [{ meta: { name: '@nuxt/content' } }],
+      _installedModules: [{ meta: { name: '@nuxt/content' } }] as { meta: { name: string, version?: string } }[],
       _requiredModules: {},
       experimental: {},
       build: { templates: [] },
@@ -414,8 +414,8 @@ describe('module setup: cached routes', () => {
 
 describe('module setup: companion modules', () => {
   /** What Nuxt does with `@nuxtjs/seo`'s declarative `moduleDependencies`. */
-  const installLate = (name: string) => (nuxt: FakeNuxt) => {
-    nuxt.options._installedModules.push({ meta: { name } })
+  const installLate = (name: string, version?: string) => (nuxt: FakeNuxt) => {
+    nuxt.options._installedModules.push({ meta: { name, ...(version ? { version } : {}) } })
   }
 
   const robots = { robots: { aiPolicy: true, contentSignal: 'search=yes' } }
@@ -595,18 +595,49 @@ describe('module setup: companion modules', () => {
     expect(disabledLinks.some(link => link.href === '/sitemap.xml')).toBe(false)
   })
 
+  const mcpCard = { discovery: { mcpServerCard: { endpoint: '/mcp', name: 'Basic' } } }
+
   it('resolves the MCP definitions for a toolkit installed after `setup()`', async () => {
     // Same `moduleDependencies` timing as the robots case. Deciding during
     // `setup()` left the alias on the stub, so the card went out listing no
     // tools rather than failing, which is the worse of the two.
-    const nuxt = await runModule({}, {}, installLate('@nuxtjs/mcp-toolkit'))
+    const nuxt = await runModule(mcpCard, {}, installLate('@nuxtjs/mcp-toolkit'))
 
-    expect(nuxt.options.nitro.alias?.['#agent-discovery/mcp']).toContain('mcp/definitions')
-    expect(nuxt.options.alias['#agent-discovery/mcp']).toContain('mcp/definitions')
+    expect(nuxt.options.nitro.alias?.['#agent-discovery/mcp']).toMatch(/mcp\/definitions$/)
+    expect(nuxt.options.alias['#agent-discovery/mcp']).toMatch(/mcp\/definitions$/)
+  })
+
+  it('resolves the 1.x MCP definitions adapter when `@nuxtjs/mcp-toolkit` 1.x is active', async () => {
+    for (const version of ['1.0.0-beta.2', '1.0.0-beta.6', '1.0.0']) {
+      const nuxt = await runModule(mcpCard, {}, installLate('@nuxtjs/mcp-toolkit', version))
+
+      expect(nuxt.options.nitro.alias?.['#agent-discovery/mcp']).toMatch(/mcp\/definitions-v1$/)
+      expect(nuxt.options.alias['#agent-discovery/mcp']).toMatch(/mcp\/definitions-v1$/)
+    }
+  })
+
+  it('keeps the 0.x MCP definitions adapter when `@nuxtjs/mcp-toolkit` 0.x is active', async () => {
+    const nuxt = await runModule(mcpCard, {}, installLate('@nuxtjs/mcp-toolkit', '0.24.5'))
+
+    expect(nuxt.options.nitro.alias?.['#agent-discovery/mcp']).toMatch(/mcp\/definitions$/)
+    expect(nuxt.options.alias['#agent-discovery/mcp']).toMatch(/mcp\/definitions$/)
+  })
+
+  it('keeps the MCP stub when `discovery.mcpServerCard` is disabled', async () => {
+    // A site using `@nuxtjs/mcp-toolkit` without the legacy server card (for
+    // instance with the toolkit's own SEP-2127 discovery) never imports the
+    // toolkit through `#agent-discovery/mcp`.
+    const withoutOption = await runModule({}, {}, installLate('@nuxtjs/mcp-toolkit', '1.0.0-beta.6'))
+    const disabledCard = await runModule({ discovery: { mcpServerCard: false } }, {}, installLate('@nuxtjs/mcp-toolkit', '1.0.0-beta.6'))
+
+    expect(withoutOption.options.nitro.alias?.['#agent-discovery/mcp']).toContain('mcp/none')
+    expect(withoutOption.options.alias['#agent-discovery/mcp']).toContain('mcp/none')
+    expect(disabledCard.options.nitro.alias?.['#agent-discovery/mcp']).toContain('mcp/none')
+    expect(disabledCard.options.alias['#agent-discovery/mcp']).toContain('mcp/none')
   })
 
   it('keeps the MCP stub when the toolkit is not installed', async () => {
-    const nuxt = await runModule()
+    const nuxt = await runModule(mcpCard)
 
     expect(nuxt.options.nitro.alias?.['#agent-discovery/mcp']).toContain('mcp/none')
   })
@@ -623,12 +654,56 @@ describe('module setup: companion modules', () => {
   it('keeps the MCP stub when the toolkit is installed but disabled', async () => {
     // It registers none of the virtual modules the definitions re-export
     // imports in that state, so aliasing them would fail the Nitro build.
-    const nuxt = await runModule({}, {}, (nuxt) => {
+    const nuxt = await runModule(mcpCard, {}, (nuxt) => {
       installLate('@nuxtjs/mcp-toolkit')(nuxt)
       Object.assign(nuxt.options, { mcp: { enabled: false } })
     })
 
     expect(nuxt.options.nitro.alias?.['#agent-discovery/mcp']).toContain('mcp/none')
+  })
+
+  it('auto-excludes custom MCP routes from markdown negotiation', async () => {
+    const customSingle = await runModule({}, {}, (nuxt) => {
+      installLate('@nuxtjs/mcp-toolkit', '1.0.0-beta.6')(nuxt)
+      Object.assign(nuxt.options, { mcp: { route: '/ai' } })
+    })
+    const singleConfig = customSingle.options.runtimeConfig.agentDiscovery as NegotiationConfig
+    expect(singleConfig.excludePrefixes).toContain('/ai/')
+
+    const multiServer = await runModule({}, {}, (nuxt) => {
+      installLate('@nuxtjs/mcp-toolkit', '1.0.0-beta.6')(nuxt)
+      Object.assign(nuxt.options, {
+        mcp: {
+          servers: {
+            default: {},
+            docs: { route: '/docs-mcp' }
+          }
+        }
+      })
+    })
+    const multiConfig = multiServer.options.runtimeConfig.agentDiscovery as NegotiationConfig
+    expect(multiConfig.excludePrefixes).toContain('/docs-mcp/')
+    // `/mcp/` already covers the default server without duplicating it.
+    expect(multiConfig.excludePrefixes.filter(prefix => prefix === '/mcp/')).toHaveLength(1)
+
+    const cardOnly = await runModule({
+      discovery: { mcpServerCard: { endpoint: '/custom-mcp', name: 'Custom' } }
+    })
+    const cardConfig = cardOnly.options.runtimeConfig.agentDiscovery as NegotiationConfig
+    expect(cardConfig.excludePrefixes).toContain('/custom-mcp/')
+
+    const disabled = await runModule({}, {}, (nuxt) => {
+      installLate('@nuxtjs/mcp-toolkit', '1.0.0-beta.6')(nuxt)
+      Object.assign(nuxt.options, { mcp: { enabled: false, route: '/ai' } })
+    })
+    const disabledConfig = disabled.options.runtimeConfig.agentDiscovery as NegotiationConfig
+    expect(disabledConfig.excludePrefixes).not.toContain('/ai/')
+
+    const externalCard = await runModule({
+      discovery: { mcpServerCard: { endpoint: 'https://mcp.example.com/ai', name: 'External' } }
+    })
+    const externalConfig = externalCard.options.runtimeConfig.agentDiscovery as NegotiationConfig
+    expect(externalConfig.excludePrefixes).not.toContain('/ai/')
   })
 })
 
