@@ -83,9 +83,34 @@ describe('listMcpDefinitions (1.x adapter)', () => {
   it('returns null when no mounted server matches the endpoint', async () => {
     expect(await v1.listMcpDefinitions({ endpoint: '/external-mcp' })).toBeNull()
   })
+
+  it('rejects an absolute endpoint on another origin while matching a same-origin absolute endpoint', async () => {
+    expect(await v1.listMcpDefinitions({ endpoint: 'https://other.example/mcp', siteUrl: 'https://example.com' })).toBeNull()
+    expect(await v1.listMcpDefinitions({ endpoint: 'https://other.example/mcp' })).toBeNull()
+    expect(await v1.listMcpDefinitions({ endpoint: 'https://example.com/mcp/docs', siteUrl: 'https://example.com' })).toEqual({
+      tools: [{ name: 'lookup', description: 'Lookup page.' }],
+      resources: [],
+      prompts: []
+    })
+  })
 })
 
 describe('mcpServerCard with 1.x adapter', () => {
+  it('leaves capabilities unset when the card points to an external origin even if the path matches locally', async () => {
+    setRuntimeConfig({
+      agentDiscovery: { siteUrl: 'https://example.com' },
+      agentDiscoveryMcp: {
+        endpoint: 'https://other.example/mcp',
+        name: 'External'
+      }
+    })
+
+    const { body } = await mcpServerCard(fakeEvent())
+
+    expect(body.endpoints).toEqual([{ type: 'streamable-http', url: 'https://other.example/mcp' }])
+    expect(body).not.toHaveProperty('capabilities')
+    expect(body).not.toHaveProperty('tools')
+  })
   it('publishes definitions and hides excluded groups including nested subdirectories', async () => {
     setRuntimeConfig({
       agentDiscovery: { siteUrl: 'https://example.com' },

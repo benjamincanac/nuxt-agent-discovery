@@ -19,9 +19,17 @@ function isWebEvent(event: AgentRequestEvent): event is AgentWebRequestEvent {
   return 'url' in event && event.url instanceof URL
 }
 
+function hasNitroContext(event: AgentRequestEvent): boolean {
+  const context = (event as { context?: { nitro?: unknown } }).context
+  return Boolean(context && typeof context === 'object' && context.nitro)
+}
+
 /** The runtime config, the per-request copy when there is a request. */
 export function useServerConfig(event?: AgentRequestEvent): Record<string, unknown> {
-  return useRuntimeConfig(event && !isWebEvent(event) ? event as H3Event : undefined)
+  if (!event) {
+    return useRuntimeConfig()
+  }
+  return useRuntimeConfig(!isWebEvent(event) || hasNitroContext(event) ? event as H3Event : undefined)
 }
 
 /** Origin of the incoming request. */
@@ -36,7 +44,7 @@ export function getRequestOrigin(event: AgentRequestEvent): string {
  */
 export function getRequestPath(event: AgentRequestEvent): string {
   if (isWebEvent(event)) {
-    const baseURL = (useRuntimeConfig().app as { baseURL?: string } | undefined)?.baseURL
+    const baseURL = (useServerConfig(event).app as { baseURL?: string } | undefined)?.baseURL
     return withoutAppBase(event.url.pathname, baseURL) + event.url.search
   }
   const h3Event = event as H3Event

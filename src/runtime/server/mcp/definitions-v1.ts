@@ -70,8 +70,14 @@ export function groupMcpDefinitions(definitions: readonly McpV1DefinitionSummary
  * Reads the mounted server's `definitions` off `@nuxtjs/mcp-toolkit/servers`,
  * since 1.x removed `listMcpDefinitions` from `@nuxtjs/mcp-toolkit/server`.
  */
-export async function listMcpDefinitions(options?: { endpoint?: string }): Promise<McpDefinitionsList | null> {
-  const name = mcpServerExportName(options?.endpoint || '/mcp')
+export async function listMcpDefinitions(options?: { endpoint?: string, siteUrl?: string }): Promise<McpDefinitionsList | null> {
+  const endpoint = options?.endpoint || '/mcp'
+  if (URL.canParse(endpoint)) {
+    if (!options?.siteUrl || !URL.canParse(options.siteUrl) || new URL(endpoint).origin !== new URL(options.siteUrl).origin) {
+      return null
+    }
+  }
+  const name = mcpServerExportName(endpoint)
   if (!Object.hasOwn(servers, name)) {
     return null
   }

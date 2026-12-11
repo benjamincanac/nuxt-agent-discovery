@@ -76,6 +76,26 @@ describe('getRequestPath on Nitro 2', () => {
     expect(legacy.getRequestPath(webEvent)).toBe('/guide?x=1')
     expect(legacy.useServerConfig(webEvent)).toMatchObject({ app: { baseURL: '/docs/' } })
   })
+
+  it('preserves per-request runtime config on an h3 v2 web event carrying Nitro context', () => {
+    setRuntimeConfig({ app: { baseURL: '/' }, agentDiscovery: { siteUrl: 'https://shared.example' } })
+    const webEvent = {
+      req: new Request('https://tenant.example/tenant/guide?x=1'),
+      url: new URL('https://tenant.example/tenant/guide?x=1'),
+      res: { headers: new Headers() },
+      context: {
+        nitro: {
+          runtimeConfig: {
+            app: { baseURL: '/tenant/' },
+            agentDiscovery: { siteUrl: 'https://tenant.example' }
+          }
+        }
+      }
+    }
+
+    expect(legacy.useServerConfig(webEvent)).toMatchObject({ agentDiscovery: { siteUrl: 'https://tenant.example' } })
+    expect(legacy.getRequestPath(webEvent)).toBe('/guide?x=1')
+  })
 })
 
 /**

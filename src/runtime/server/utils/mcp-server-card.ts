@@ -73,7 +73,7 @@ export async function mcpServerCard(event: AgentRequestEvent): Promise<{ body: R
   }
 
   if (listMcpDefinitions) {
-    const definitions = await listMcpDefinitions({ event: event as H3Event, endpoint: card.endpoint }) as {
+    const definitions = await listMcpDefinitions({ event: event as H3Event, endpoint: card.endpoint, siteUrl }) as {
       tools: McpDefinition[]
       resources: McpDefinition[]
       prompts: McpDefinition[]
