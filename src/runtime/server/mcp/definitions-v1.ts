@@ -19,6 +19,7 @@ export interface McpV1DefinitionSummary {
   description?: string
   uri?: string
   group?: string
+  scopes?: string[]
 }
 
 interface McpServerLike {
@@ -41,6 +42,8 @@ export function mcpServerExportName(endpoint: string): string {
 /**
  * Partitions a `@nuxtjs/mcp-toolkit` 1.x server's flat `definitions` catalog
  * into the `{ tools, resources, prompts }` shape `mcpServerCard()` reads.
+ * Definitions that require OAuth scopes stay off the public card, since the
+ * static catalog cannot apply the per-caller `enabled(event)` filter 0.x had.
  */
 export function groupMcpDefinitions(definitions: readonly McpV1DefinitionSummary[]): McpDefinitionsList {
   const tools: McpDefinitionEntry[] = []
@@ -48,6 +51,9 @@ export function groupMcpDefinitions(definitions: readonly McpV1DefinitionSummary
   const prompts: McpDefinitionEntry[] = []
 
   for (const definition of definitions) {
+    if (definition.scopes?.length) {
+      continue
+    }
     const entry: McpDefinitionEntry = {
       name: definition.name,
       ...(definition.description !== undefined ? { description: definition.description } : {}),

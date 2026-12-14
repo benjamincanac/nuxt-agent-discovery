@@ -9,9 +9,12 @@ const mockServers = vi.hoisted(() => ({
       { kind: 'tool' as const, name: 'purge', description: 'Purge cache.', group: 'admin' },
       { kind: 'tool' as const, name: 'drop', description: 'Drop tenant.', group: 'admin/tenants' },
       { kind: 'tool' as const, name: 'admin-guide', description: 'Read admin docs.', group: 'admin-docs' },
+      { kind: 'tool' as const, name: 'delete-page', description: 'Delete a page.', scopes: ['docs:write'] },
       { kind: 'resource' as const, name: 'index', uri: 'docs://index', description: 'Docs index.' },
       { kind: 'resource' as const, name: 'secret', uri: 'docs://secret', group: 'internal' },
+      { kind: 'resource' as const, name: 'drafts', uri: 'docs://drafts', scopes: ['docs:read'] },
       { kind: 'prompt' as const, name: 'explain', description: 'Explain a topic.' },
+      { kind: 'prompt' as const, name: 'triage', description: 'Triage reports.', scopes: ['reports:read'] },
       { kind: 'event' as const, name: 'doc.updated', description: 'Document updated.' }
     ]
   },
@@ -50,7 +53,7 @@ describe('mcpServerExportName', () => {
 })
 
 describe('listMcpDefinitions (1.x adapter)', () => {
-  it('partitions tools, resources and prompts for the matching endpoint and skips events', async () => {
+  it('partitions tools, resources and prompts for the matching endpoint and skips events and scoped definitions', async () => {
     const result = await v1.listMcpDefinitions({ endpoint: '/mcp' })
 
     expect(result).toEqual({
