@@ -16,6 +16,8 @@ interface McpServerCardConfig {
   license?: string
   version?: string
   excludeGroups?: string[]
+  /** Routes `@nuxtjs/mcp-toolkit` mounts its servers on, set at build time. */
+  toolkitRoutes?: string[]
 }
 
 /** What the toolkit's listing API returns per definition, of what we use. */
@@ -24,6 +26,18 @@ interface McpDefinition {
   description?: string
   uri?: string
   group?: string
+}
+
+function isExcludedGroup(group: string, excluded: Set<string>): boolean {
+  if (excluded.has(group)) {
+    return true
+  }
+  for (const prefix of excluded) {
+    if (group.startsWith(`${prefix}/`)) {
+      return true
+    }
+  }
+  return false
 }
 
 /**
@@ -61,23 +75,26 @@ export async function mcpServerCard(event: AgentRequestEvent): Promise<{ body: R
   }
 
   if (listMcpDefinitions) {
-    const { tools, resources, prompts } = await listMcpDefinitions({ event: event as H3Event }) as {
+    const definitions = await listMcpDefinitions({ event: event as H3Event, endpoint: card.endpoint, siteUrl, routes: card.toolkitRoutes }) as {
       tools: McpDefinition[]
       resources: McpDefinition[]
       prompts: McpDefinition[]
-    }
-    const excluded = mcpExcludedGroups(card.excludeGroups)
-    const isPublic = (definition: McpDefinition) => !definition.group || !excluded.has(definition.group)
+    } | null
+    if (definitions) {
+      const { tools, resources, prompts } = definitions
+      const excluded = mcpExcludedGroups(card.excludeGroups)
+      const isPublic = (definition: McpDefinition) => !definition.group || !isExcludedGroup(definition.group, excluded)
 
-    serverCard.capabilities = {
-      tools: { listChanged: false },
-      resources: { listChanged: false, subscribe: false },
-      prompts: { listChanged: false },
-      logging: {}
+      serverCard.capabilities = {
+        tools: { listChanged: false },
+        resources: { listChanged: false, subscribe: false },
+        prompts: { listChanged: false },
+        logging: {}
+      }
+      serverCard.tools = tools.filter(isPublic).map(tool => ({ name: tool.name, description: tool.description }))
+      serverCard.resources = resources.filter(isPublic).map(resource => ({ name: resource.name, uri: resource.uri, description: resource.description }))
+      serverCard.prompts = prompts.filter(isPublic).map(prompt => ({ name: prompt.name, description: prompt.description }))
     }
-    serverCard.tools = tools.filter(isPublic).map(tool => ({ name: tool.name, description: tool.description }))
-    serverCard.resources = resources.filter(isPublic).map(resource => ({ name: resource.name, uri: resource.uri, description: resource.description }))
-    serverCard.prompts = prompts.filter(isPublic).map(prompt => ({ name: prompt.name, description: prompt.description }))
   }
 
   await callServerHook('agent-discovery:mcp-server-card', event, serverCard)

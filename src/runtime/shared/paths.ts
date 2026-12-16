@@ -26,3 +26,29 @@ export function withoutAppBase(pathname: string, baseURL?: string): string {
   const base = appBase(baseURL)
   return base && (pathname === base || pathname.startsWith(`${base}/`)) ? pathname.slice(base.length) || '/' : pathname
 }
+
+/**
+ * The route an MCP endpoint names on this site, the way `@nuxtjs/mcp-toolkit`
+ * spells its mounted routes. A root-relative endpoint is already a route. An
+ * absolute one counts only on the `siteUrl` origin and below its path, which
+ * carries `app.baseURL`. `undefined` for anything else.
+ */
+export function mcpEndpointRoute(endpoint: string, siteUrl?: string): string | undefined {
+  let pathname = endpoint
+  if (URL.canParse(endpoint)) {
+    if (!siteUrl || !URL.canParse(siteUrl)) {
+      return undefined
+    }
+    const url = new URL(endpoint)
+    const site = new URL(siteUrl)
+    const sitePath = site.pathname.replace(/\/+$/, '')
+    if (url.origin !== site.origin || (sitePath && url.pathname !== sitePath && !url.pathname.startsWith(`${sitePath}/`))) {
+      return undefined
+    }
+    pathname = url.pathname.slice(sitePath.length)
+  } else if (endpoint.startsWith('//')) {
+    return undefined
+  }
+  const trimmed = (pathname.split(/[?#]/, 1)[0] || '').trim().replace(/\/+$/, '')
+  return trimmed.startsWith('/') ? trimmed : `/${trimmed}`
+}

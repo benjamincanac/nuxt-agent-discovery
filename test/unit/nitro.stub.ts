@@ -8,8 +8,8 @@
  */
 let values: Record<string, unknown> = {}
 
-export function useRuntimeConfig(): Record<string, unknown> {
-  return values
+export function useRuntimeConfig(event?: { context?: { nitro?: { runtimeConfig?: Record<string, unknown> } } }): Record<string, unknown> {
+  return event?.context?.nitro?.runtimeConfig ?? values
 }
 
 /** Replaces the stubbed config wholesale, so a test cannot inherit another's. */

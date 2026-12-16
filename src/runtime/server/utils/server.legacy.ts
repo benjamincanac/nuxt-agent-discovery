@@ -3,7 +3,7 @@ import { createError, getRequestURL, setResponseHeader } from 'h3'
 import { useNitroApp, useRuntimeConfig } from 'nitropack/runtime'
 import { DOCUMENT_ALLOW, documentOptions, isDocumentMethod } from './methods'
 import { withoutAppBase } from '../../shared/paths'
-import type { AgentRequestEvent } from '../../shared/types'
+import type { AgentRequestEvent, AgentWebRequestEvent } from '../../shared/types'
 
 /**
  * The server API the shared helpers reach through `#agent-discovery/server`, on
@@ -11,14 +11,30 @@ import type { AgentRequestEvent } from '../../shared/types'
  * points the alias at whichever the host runs.
  */
 
+/**
+ * `@nuxtjs/mcp-toolkit` 1.x hands tool handlers an h3 v2 web event even on
+ * Nitro 2, so reading `event.url` avoids touching `event.node` when absent.
+ */
+function isWebEvent(event: AgentRequestEvent): event is AgentWebRequestEvent {
+  return 'url' in event && event.url instanceof URL
+}
+
+function hasNitroContext(event: AgentRequestEvent): boolean {
+  const context = (event as { context?: { nitro?: unknown } }).context
+  return Boolean(context && typeof context === 'object' && context.nitro)
+}
+
 /** The runtime config, the per-request copy when there is a request. */
 export function useServerConfig(event?: AgentRequestEvent): Record<string, unknown> {
-  return useRuntimeConfig(event as H3Event | undefined)
+  if (!event) {
+    return useRuntimeConfig()
+  }
+  return useRuntimeConfig(!isWebEvent(event) || hasNitroContext(event) ? event as H3Event : undefined)
 }
 
 /** Origin of the incoming request. */
 export function getRequestOrigin(event: AgentRequestEvent): string {
-  return getRequestURL(event as H3Event).origin
+  return isWebEvent(event) ? event.url.origin : getRequestURL(event as H3Event).origin
 }
 
 /**
@@ -27,6 +43,10 @@ export function getRequestOrigin(event: AgentRequestEvent): string {
  * `?` would read as the separator and cut the path short.
  */
 export function getRequestPath(event: AgentRequestEvent): string {
+  if (isWebEvent(event)) {
+    const baseURL = (useServerConfig(event).app as { baseURL?: string } | undefined)?.baseURL
+    return withoutAppBase(event.url.pathname, baseURL) + event.url.search
+  }
   const h3Event = event as H3Event
   // Parsed against a fixed origin, since only the path is read and a malformed
   // `Host` would make the request's own URL throw.
