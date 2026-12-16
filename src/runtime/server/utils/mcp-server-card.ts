@@ -16,6 +16,8 @@ interface McpServerCardConfig {
   license?: string
   version?: string
   excludeGroups?: string[]
+  /** Routes `@nuxtjs/mcp-toolkit` mounts its servers on, set at build time. */
+  toolkitRoutes?: string[]
 }
 
 /** What the toolkit's listing API returns per definition, of what we use. */
@@ -73,7 +75,7 @@ export async function mcpServerCard(event: AgentRequestEvent): Promise<{ body: R
   }
 
   if (listMcpDefinitions) {
-    const definitions = await listMcpDefinitions({ event: event as H3Event, endpoint: card.endpoint, siteUrl }) as {
+    const definitions = await listMcpDefinitions({ event: event as H3Event, endpoint: card.endpoint, siteUrl, routes: card.toolkitRoutes }) as {
       tools: McpDefinition[]
       resources: McpDefinition[]
       prompts: McpDefinition[]

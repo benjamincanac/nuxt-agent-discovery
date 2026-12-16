@@ -19,7 +19,7 @@ import { dirname, join, resolve as resolveDir } from 'pathe'
 import { decodePath, withLeadingSlash, withoutTrailingSlash } from 'ufo'
 import { AGENT_USER_AGENTS, EXCLUDE_PREFIXES } from './defaults'
 import { mcpExcludedGroups } from './runtime/shared/defaults'
-import { SKILLS_INDEX, SKILLS_PREFIX, appBase, withAppBase } from './runtime/shared/paths'
+import { SKILLS_INDEX, SKILLS_PREFIX, appBase, mcpEndpointRoute, withAppBase } from './runtime/shared/paths'
 import { isValidRel } from './rels'
 import { scanSkills } from './skills'
 import { disableContentRawMarkdown, dropContentLlmsFeature, resolveContentPackage, resolveContentSource } from './build/content'
@@ -148,7 +148,7 @@ export interface ModuleOptions {
 /** What this module puts in `runtimeConfig`. */
 interface AgentDiscoveryRuntimeConfig {
   agentDiscovery: NegotiationConfig
-  agentDiscoveryMcp?: McpServerCardOptions
+  agentDiscoveryMcp?: McpServerCardOptions & { toolkitRoutes?: string[] }
   agentDiscoveryRobots?: { contentSignal: string, disallow: string[] }
   agentDiscoverySkills?: { skills: SkillEntry[] }
 }
@@ -228,24 +228,20 @@ function mcpOptions(nuxt: Nuxt): McpModuleOptions {
   return defu(inline || {}, (nuxt.options as { mcp?: McpModuleOptions }).mcp || {})
 }
 
-/** Local MCP endpoint routes that should stay out of markdown negotiation. */
-function mcpExcludedRoutes(nuxt: Nuxt, cardEndpoint?: string): string[] {
-  const routes: string[] = []
-  if (hasActiveNuxtModule(nuxt, '@nuxtjs/mcp-toolkit', 'mcp')) {
-    const mcp = mcpOptions(nuxt)
-    const baseRoute = mcp.route || '/mcp'
-    if (mcp.servers && Object.keys(mcp.servers).length) {
-      for (const [key, server] of Object.entries(mcp.servers)) {
-        routes.push(server?.route ?? (key === 'default' ? baseRoute : `${withoutTrailingSlash(baseRoute)}/${key}`))
-      }
-    } else {
-      routes.push(baseRoute)
-    }
+/**
+ * Routes `@nuxtjs/mcp-toolkit` mounts its servers on, worked out the way the
+ * toolkit does: `mcp.servers` when set, else one default server on `mcp.route`.
+ */
+function mcpToolkitRoutes(nuxt: Nuxt): string[] {
+  if (!hasActiveNuxtModule(nuxt, '@nuxtjs/mcp-toolkit', 'mcp')) {
+    return []
   }
-  if (cardEndpoint && cardEndpoint.startsWith('/') && !cardEndpoint.startsWith('//')) {
-    routes.push(cardEndpoint)
-  }
-  return routes
+  const mcp = mcpOptions(nuxt)
+  const baseRoute = mcp.route ?? '/mcp'
+  return Object.entries(mcp.servers ?? { default: {} }).map(([key, server]) => {
+    const trimmed = (server?.route ?? (key === 'default' ? baseRoute : `${baseRoute}/${key}`)).trim().replace(/\/+$/, '')
+    return trimmed.startsWith('/') ? trimmed : `/${trimmed}`
+  })
 }
 
 /** What this module reads off the `nuxt-llms` options, a subset of them. */
@@ -492,6 +488,9 @@ export default defineNuxtModule<ModuleOptions>({
       const nitroAlias = nuxt.options.nitro.alias ||= {}
       nitroAlias['#agent-discovery/mcp'] = definitions
       nuxt.options.alias['#agent-discovery/mcp'] = definitions
+      if (runtimeConfig.agentDiscoveryMcp) {
+        runtimeConfig.agentDiscoveryMcp.toolkitRoutes = mcpToolkitRoutes(nuxt)
+      }
     })
 
     /* ------------------------------- handlers ----------------------------- */
@@ -1036,10 +1035,10 @@ export {}
       // `/mcp/` covers the default endpoint, so a server mounted elsewhere
       // (via `mcp.route`, `mcp.servers.*.route`, or `discovery.mcpServerCard`)
       // would otherwise negotiate as a page and rewrite to a 404 raw twin.
-      for (const route of mcpExcludedRoutes(nuxt, options.discovery?.mcpServerCard ? options.discovery.mcpServerCard.endpoint : undefined)) {
-        const normalized = withoutTrailingSlash(withLeadingSlash(route.split(/[?#]/, 1)[0]?.trim() || ''))
-        if (normalized && normalized !== '/' && !isExcluded(normalized, config)) {
-          config.excludePrefixes.push(`${normalized}/`)
+      const cardRoute = options.discovery?.mcpServerCard ? mcpEndpointRoute(options.discovery.mcpServerCard.endpoint, config.siteUrl) : undefined
+      for (const route of [...mcpToolkitRoutes(nuxt), ...(cardRoute ? [cardRoute] : [])]) {
+        if (route !== '/' && !isExcluded(route, config)) {
+          config.excludePrefixes.push(`${route}/`)
         }
       }
 

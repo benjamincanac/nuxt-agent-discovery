@@ -28,6 +28,7 @@ const mockServers = vi.hoisted(() => ({
 vi.mock('@nuxtjs/mcp-toolkit/servers', () => mockServers)
 
 const v1 = await import('../../src/runtime/server/mcp/definitions-v1')
+const { mcpEndpointRoute } = await import('../../src/runtime/shared/paths')
 
 vi.mock('#agent-discovery/mcp', () => ({
   listMcpDefinitions: v1.listMcpDefinitions
@@ -95,6 +96,40 @@ describe('listMcpDefinitions (1.x adapter)', () => {
       resources: [],
       prompts: []
     })
+  })
+})
+
+describe('mcpEndpointRoute', () => {
+  it('reads a root-relative endpoint as a route', () => {
+    expect(mcpEndpointRoute('/mcp/')).toBe('/mcp')
+    expect(mcpEndpointRoute('/mcp/docs?v=1#top')).toBe('/mcp/docs')
+    expect(mcpEndpointRoute('//other.example/mcp')).toBeUndefined()
+  })
+
+  it('reads a same-origin absolute endpoint below the `siteUrl` path', () => {
+    expect(mcpEndpointRoute('https://example.com/mcp', 'https://example.com')).toBe('/mcp')
+    expect(mcpEndpointRoute('https://example.com/project/mcp', 'https://example.com/project')).toBe('/mcp')
+    expect(mcpEndpointRoute('https://example.com/mcp', 'https://example.com/project')).toBeUndefined()
+    expect(mcpEndpointRoute('https://other.example/mcp', 'https://example.com')).toBeUndefined()
+    expect(mcpEndpointRoute('https://example.com/mcp')).toBeUndefined()
+  })
+})
+
+describe('listMcpDefinitions route checks (1.x adapter)', () => {
+  it('only reads a server the toolkit mounts on that route', async () => {
+    // `/mcp-docs` and `/mcp/docs` share the `mcpDocs` export name.
+    expect(await v1.listMcpDefinitions({ endpoint: '/mcp-docs', routes: ['/mcp', '/mcp/docs'] })).toBeNull()
+    expect(await v1.listMcpDefinitions({ endpoint: '/mcp/docs', routes: ['/mcp', '/mcp/docs'] })).toEqual({
+      tools: [{ name: 'lookup', description: 'Lookup page.' }],
+      resources: [],
+      prompts: []
+    })
+  })
+
+  it('drops the `app.baseURL` from a same-origin absolute endpoint', async () => {
+    const result = await v1.listMcpDefinitions({ endpoint: 'https://example.com/project/mcp/docs', siteUrl: 'https://example.com/project', routes: ['/mcp/docs'] })
+
+    expect(result?.tools).toEqual([{ name: 'lookup', description: 'Lookup page.' }])
   })
 })
 

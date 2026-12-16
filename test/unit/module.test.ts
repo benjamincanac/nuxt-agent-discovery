@@ -704,6 +704,22 @@ describe('module setup: companion modules', () => {
     })
     const externalConfig = externalCard.options.runtimeConfig.agentDiscovery as NegotiationConfig
     expect(externalConfig.excludePrefixes).not.toContain('/ai/')
+
+    const sameOriginCard = await runModule({
+      siteUrl: 'https://example.com',
+      discovery: { mcpServerCard: { endpoint: 'https://example.com/custom-mcp', name: 'Custom' } }
+    })
+    const sameOriginConfig = sameOriginCard.options.runtimeConfig.agentDiscovery as NegotiationConfig
+    expect(sameOriginConfig.excludePrefixes).toContain('/custom-mcp/')
+  })
+
+  it('hands the server card the routes the toolkit mounts', async () => {
+    const nuxt = await runModule(mcpCard, {}, (nuxt) => {
+      installLate('@nuxtjs/mcp-toolkit', '1.0.0-beta.6')(nuxt)
+      Object.assign(nuxt.options, { mcp: { route: '/ai', servers: { default: {}, docs: {}, admin: { route: 'admin-mcp/' } } } })
+    })
+
+    expect((nuxt.options.runtimeConfig.agentDiscoveryMcp as { toolkitRoutes?: string[] }).toolkitRoutes).toEqual(['/ai', '/ai/docs', '/admin-mcp'])
   })
 })
 

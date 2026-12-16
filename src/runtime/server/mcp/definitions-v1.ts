@@ -1,4 +1,5 @@
 import * as servers from '@nuxtjs/mcp-toolkit/servers'
+import { mcpEndpointRoute } from '../../shared/paths'
 
 export interface McpDefinitionEntry {
   name: string
@@ -76,14 +77,14 @@ export function groupMcpDefinitions(definitions: readonly McpV1DefinitionSummary
  * Reads the mounted server's `definitions` off `@nuxtjs/mcp-toolkit/servers`,
  * since 1.x removed `listMcpDefinitions` from `@nuxtjs/mcp-toolkit/server`.
  */
-export async function listMcpDefinitions(options?: { endpoint?: string, siteUrl?: string }): Promise<McpDefinitionsList | null> {
-  const endpoint = options?.endpoint || '/mcp'
-  if (URL.canParse(endpoint)) {
-    if (!options?.siteUrl || !URL.canParse(options.siteUrl) || new URL(endpoint).origin !== new URL(options.siteUrl).origin) {
-      return null
-    }
+export async function listMcpDefinitions(options?: { endpoint?: string, siteUrl?: string, routes?: string[] }): Promise<McpDefinitionsList | null> {
+  const route = mcpEndpointRoute(options?.endpoint || '/mcp', options?.siteUrl)
+  // Export names are lossy, `/mcp-docs` and `/mcp/docs` both map to `mcpDocs`,
+  // so the route has to be one the toolkit actually mounts.
+  if (!route || (options?.routes && !options.routes.includes(route))) {
+    return null
   }
-  const name = mcpServerExportName(endpoint)
+  const name = mcpServerExportName(route)
   if (!Object.hasOwn(servers, name)) {
     return null
   }
