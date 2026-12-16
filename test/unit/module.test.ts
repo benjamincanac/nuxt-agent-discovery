@@ -699,6 +699,15 @@ describe('module setup: companion modules', () => {
     const disabledConfig = disabled.options.runtimeConfig.agentDiscovery as NegotiationConfig
     expect(disabledConfig.excludePrefixes).not.toContain('/ai/')
 
+    // Inline module options never reach `nuxt.options.mcp`.
+    const disabledInline = await runModule(mcpCard, {}, (nuxt) => {
+      installLate('@nuxtjs/mcp-toolkit', '1.0.0-beta.6')(nuxt)
+      Object.assign(nuxt.options, { modules: [['@nuxtjs/mcp-toolkit', { enabled: false, route: '/docs' }]] })
+    })
+    const disabledInlineConfig = disabledInline.options.runtimeConfig.agentDiscovery as NegotiationConfig
+    expect(disabledInlineConfig.excludePrefixes).not.toContain('/docs/')
+    expect(disabledInline.options.nitro.alias?.['#agent-discovery/mcp']).toContain('mcp/none')
+
     const externalCard = await runModule({
       discovery: { mcpServerCard: { endpoint: 'https://mcp.example.com/ai', name: 'External' } }
     })

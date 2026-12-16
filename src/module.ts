@@ -218,6 +218,7 @@ async function resolveMcpToolkitMajor(nuxt: Nuxt): Promise<number | undefined> {
 
 /** What this module reads off `@nuxtjs/mcp-toolkit`'s options, a subset of them. */
 interface McpModuleOptions {
+  enabled?: boolean
   route?: string
   servers?: Record<string, { route?: string } | undefined>
 }
@@ -229,11 +230,19 @@ function mcpOptions(nuxt: Nuxt): McpModuleOptions {
 }
 
 /**
+ * Whether `@nuxtjs/mcp-toolkit` mounts anything. `enabled: false` can sit in the
+ * inline module options, which Nuxt Kit never copies to `nuxt.options.mcp`.
+ */
+function isMcpToolkitActive(nuxt: Nuxt): boolean {
+  return hasActiveNuxtModule(nuxt, '@nuxtjs/mcp-toolkit', 'mcp') && mcpOptions(nuxt).enabled !== false
+}
+
+/**
  * Routes `@nuxtjs/mcp-toolkit` mounts its servers on, worked out the way the
  * toolkit does: `mcp.servers` when set, else one default server on `mcp.route`.
  */
 function mcpToolkitRoutes(nuxt: Nuxt): string[] {
-  if (!hasActiveNuxtModule(nuxt, '@nuxtjs/mcp-toolkit', 'mcp')) {
+  if (!isMcpToolkitActive(nuxt)) {
     return []
   }
   const mcp = mcpOptions(nuxt)
@@ -477,7 +486,7 @@ export default defineNuxtModule<ModuleOptions>({
       // Only needed when serving the MCP server card. Under `nuxt generate` the
       // toolkit registers none of its virtual modules, and aliasing a live
       // adapter would fail the Nitro build.
-      if (staticBuild || !options.discovery?.mcpServerCard || !hasActiveNuxtModule(nuxt, '@nuxtjs/mcp-toolkit', 'mcp')) {
+      if (staticBuild || !options.discovery?.mcpServerCard || !isMcpToolkitActive(nuxt)) {
         return
       }
 
