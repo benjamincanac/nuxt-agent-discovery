@@ -1,3 +1,5 @@
+import type { SqlQueryMethods } from 'comark-content/plugins/sql-query'
+import type { SQLOperator } from 'comark-content/database/utils/query'
 import type { AgentContentSource, AgentListEntry, AgentRequestEvent, AgentSectionSelector } from '../../shared/types'
 import { createComarkSource } from './comark'
 import type { ComarkLikeContent } from './comark'
@@ -11,14 +13,22 @@ interface FileMeta {
 interface ListedFile {
   path: string
   data?: { title?: string, description?: string, seo?: { title?: string } }
-  meta: FileMeta & { type?: string, stem: string }
+  meta: FileMeta & { key: string, type?: string, stem: string }
 }
 
 /** One comark-content instance, a v3 collection in v4's compatibility mode. */
-interface ContentInstance {
+interface ContentInstance extends Partial<SqlQueryMethods> {
   name: string
   list: () => Promise<ListedFile[]>
 }
+
+interface ContentSelector {
+  contentCollection?: string
+  contentFilters?: { field: string, operator: SQLOperator, value?: string }[]
+}
+
+// v3's flat field names address identity columns or frontmatter in the v4 index.
+const columns: Record<string, string> = { id: 'meta.key', stem: 'meta.stem', extension: 'meta.extension', path: 'path' }
 
 /** v4's server `content`: one instance, or a hub of one per collection. */
 type NuxtContent = ComarkLikeContent & Partial<ContentInstance> & { instances?: ContentInstance[] }
@@ -84,10 +94,11 @@ export function createContentSource(getContent: (event: AgentRequestEvent) => Nu
 
     async list(selector: AgentSectionSelector | undefined, event: AgentRequestEvent) {
       const content = await getContent(event)
+      const { contentCollection, contentFilters } = (selector || {}) as ContentSelector
       // A `navigation` selector walks the tree, which carries `navigation.title`.
       // So does a single `server/content.ts` source: with no collection to
       // name a section, the top-level navigation nodes do, as on comark.
-      if (selector || !content.instances) {
+      if (!contentCollection && (selector || !content.instances)) {
         const entries = await comark.list!(selector, event)
         if (!entries) {
           return null
@@ -97,7 +108,32 @@ export function createContentSource(getContent: (event: AgentRequestEvent) => Nu
         return entries.map(entry => ({ ...entry, title: titles.get(entry.route) || entry.title }))
       }
 
-      return (await listInstances(content)).flatMap(({ name, files }) => files
+      let collections
+      if (contentCollection) {
+        const instance = (content.instances || [content as ContentInstance]).find(item => item.name === contentCollection)
+        // Content installs sql-query on each instance in compatibility mode.
+        if (!instance?.query) {
+          return null
+        }
+        let files = await instance.list()
+        if (files[0] && isData(files[0])) {
+          return null
+        }
+        if (contentFilters?.length) {
+          const query = instance.query().select('meta.key')
+          for (const { field, operator, value } of contentFilters) {
+            query.where(field.includes('.') ? field : columns[field] || `data.${field}`, operator, value)
+          }
+          // The SQL index omits some frontmatter, so keep the original list entries.
+          const keys = new Set((await query.all()).map(row => row.meta!.key))
+          files = files.filter(file => keys.has(file.meta.key))
+        }
+        collections = [{ name: instance.name, files }]
+      } else {
+        collections = await listInstances(content)
+      }
+
+      return collections.flatMap(({ name, files }) => files
         // Markdown only, the pages v4 applies the v3 page defaults to.
         .filter(file => file.meta.type === 'text/markdown' && !isData(file))
         // By `stem`, as v3 orders its query, with the homepage back on top.
