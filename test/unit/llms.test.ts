@@ -1,4 +1,12 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { comarkContent, contentHub } from 'comark-content'
+import sqlite from 'comark-content/database/sqlite-node'
+import sqlQuery from 'comark-content/plugins/sql-query'
+import fs from 'comark-content/sources/fs'
 import { beforeEach, describe, it, expect, vi } from 'vitest'
+import { createContentSource } from '../../src/runtime/server/sources/content-v4'
 import type { AgentContentSource } from '../../src/runtime/shared/types'
 import type { LlmsOptions } from '../../src/runtime/server/utils/llms'
 
@@ -64,6 +72,42 @@ beforeEach(() => {
 })
 
 const hrefs = (options: LlmsOptions) => options.sections.flatMap(section => (section.links || []).map(link => link.href))
+
+it('resolves Content v4 collection filters in both llms documents', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'agent-discovery-llms-'))
+  mkdirSync(join(root, 'docs/getting-started'), { recursive: true })
+  mkdirSync(join(root, 'guides'))
+  writeFileSync(join(root, 'docs/getting-started/install.md'), '---\ntoString: public\n---\n# Install')
+  writeFileSync(join(root, 'docs/getting-started/redirect.md'), '---\nto: /elsewhere\n---\n# Redirect')
+  writeFileSync(join(root, 'docs/other.md'), '# Other')
+  writeFileSync(join(root, 'guides/theme.md'), '# Theme')
+  const plugins = [sqlQuery({ database: sqlite() })]
+  const hub = contentHub([
+    comarkContent('docs', { source: fs(join(root, 'docs'), { prefix: '/docs' }), plugins }),
+    comarkContent('guides', { source: fs(join(root, 'guides'), { prefix: '/docs/templates' }), plugins })
+  ])
+  const source = createContentSource(() => hub as never)
+  setAgentContentSource(source)
+  const sections = [
+    { title: 'Start', contentCollection: 'docs', contentFilters: [
+      { field: 'path', operator: 'LIKE', value: '/docs/getting-started%' },
+      { field: 'to', operator: 'IS NULL' }
+    ] },
+    { title: 'Guides', contentCollection: 'guides' },
+    { title: 'Manual', contentCollection: 'docs', links: [{ title: 'External', href: 'https://nuxt.com' }] }
+  ]
+  const options = { sections: structuredClone(sections) }
+  const bridge = createLlmsBridge()
+  await bridge.generate(event, options)
+  expect(options.sections.map(section => section.title)).toEqual(['Start', 'Guides', 'Manual'])
+  expect(hrefs(options)).toEqual(['https://example.com/raw/docs/getting-started/install.md', 'https://example.com/raw/docs/templates/theme.md', 'https://nuxt.com'])
+  const contents: string[] = []
+  await bridge.generateFull(event, { sections }, contents)
+  expect(contents.map(page => page.trim())).toEqual(['# Install', '# Theme'])
+
+  const entries = await source.list!({ contentCollection: 'docs', contentFilters: [{ field: 'toString', operator: '=', value: 'public' }] }, event)
+  expect(entries?.map(entry => entry.route)).toEqual(['/docs/getting-started/install'])
+})
 
 describe('llms bridge: llms.txt', () => {
   it('skips excluded pages in a section the adapter resolves', async () => {
