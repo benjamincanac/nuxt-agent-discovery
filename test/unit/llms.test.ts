@@ -77,7 +77,7 @@ it('resolves Content v4 collection filters in both llms documents', async () => 
   const root = mkdtempSync(join(tmpdir(), 'agent-discovery-llms-'))
   mkdirSync(join(root, 'docs/getting-started'), { recursive: true })
   mkdirSync(join(root, 'guides'))
-  writeFileSync(join(root, 'docs/getting-started/install.md'), '# Install')
+  writeFileSync(join(root, 'docs/getting-started/install.md'), '---\ntoString: public\n---\n# Install')
   writeFileSync(join(root, 'docs/getting-started/redirect.md'), '---\nto: /elsewhere\n---\n# Redirect')
   writeFileSync(join(root, 'docs/other.md'), '# Other')
   writeFileSync(join(root, 'guides/theme.md'), '# Theme')
@@ -86,7 +86,8 @@ it('resolves Content v4 collection filters in both llms documents', async () => 
     comarkContent('docs', { source: fs(join(root, 'docs'), { prefix: '/docs' }), plugins }),
     comarkContent('guides', { source: fs(join(root, 'guides'), { prefix: '/docs/templates' }), plugins })
   ])
-  setAgentContentSource(createContentSource(() => hub as never))
+  const source = createContentSource(() => hub as never)
+  setAgentContentSource(source)
   const sections = [
     { title: 'Start', contentCollection: 'docs', contentFilters: [
       { field: 'path', operator: 'LIKE', value: '/docs/getting-started%' },
@@ -103,6 +104,9 @@ it('resolves Content v4 collection filters in both llms documents', async () => 
   const contents: string[] = []
   await bridge.generateFull(event, { sections }, contents)
   expect(contents.map(page => page.trim())).toEqual(['# Install', '# Theme'])
+
+  const entries = await source.list!({ contentCollection: 'docs', contentFilters: [{ field: 'toString', operator: '=', value: 'public' }] }, event)
+  expect(entries?.map(entry => entry.route)).toEqual(['/docs/getting-started/install'])
 })
 
 describe('llms bridge: llms.txt', () => {

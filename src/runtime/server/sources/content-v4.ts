@@ -28,7 +28,12 @@ interface ContentSelector {
 }
 
 // v3's flat field names address identity columns or frontmatter in the v4 index.
-const columns: Record<string, string> = { id: 'meta.key', stem: 'meta.stem', extension: 'meta.extension', path: 'path' }
+const columns = new Map([
+  ['id', 'meta.key'],
+  ['stem', 'meta.stem'],
+  ['extension', 'meta.extension'],
+  ['path', 'path']
+])
 
 /** v4's server `content`: one instance, or a hub of one per collection. */
 type NuxtContent = ComarkLikeContent & Partial<ContentInstance> & { instances?: ContentInstance[] }
@@ -122,7 +127,7 @@ export function createContentSource(getContent: (event: AgentRequestEvent) => Nu
         if (contentFilters?.length) {
           const query = instance.query().select('meta.key')
           for (const { field, operator, value } of contentFilters) {
-            query.where(field.includes('.') ? field : columns[field] || `data.${field}`, operator, value)
+            query.where(field.includes('.') ? field : columns.get(field) ?? `data.${field}`, operator, value)
           }
           // The SQL index omits some frontmatter, so keep the original list entries.
           const keys = new Set((await query.all()).map(row => row.meta!.key))
