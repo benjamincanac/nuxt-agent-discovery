@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
-import { comarkContent, contentHub } from 'comark-content'
+import { createContent, createContentHub } from 'comark-content'
 import fs from 'comark-content/sources/fs'
 import { BADGE_BODY, BUTTON_BODY, GETTING_STARTED_BODY, INDEX_BODY, SITE_URL } from '../e2e/expected'
 import { createComarkSource } from '../../src/runtime/server/sources/comark'
@@ -37,7 +37,7 @@ const contentDir = fileURLToPath(new URL('../fixtures/comark/content', import.me
 // the accessor ignores it, but `get()` requires one to be passed.
 const event = {} as never
 
-const content = comarkContent({ source: fs(contentDir) })
+const content = createContent({ source: fs(contentDir) })
 const source = createComarkSource(() => content as never)
 
 /** A one-document content instance, for trees the fixture cannot express. */
@@ -265,9 +265,9 @@ describe('Content v4 listing', () => {
   write('docs/1.getting-started/1.installation.md', '---\ntitle: Installation\n---\n\n# Installation\n')
   write('docs/2.essentials/1.components.md', '---\ntitle: Markdown Components\nnavigation:\n  title: Components\n---\n\n# Markdown Components\n')
 
-  const hub = contentHub([
-    comarkContent('landing_en', { source: fs(join(root, 'landing'), { prefix: '/en' }) }),
-    comarkContent('docs_en', { source: fs(join(root, 'docs'), { prefix: '/en' }) })
+  const hub = createContentHub([
+    createContent('landing_en', { source: fs(join(root, 'landing'), { prefix: '/en' }) }),
+    createContent('docs_en', { source: fs(join(root, 'docs'), { prefix: '/en' }) })
   ])
   const v4 = createContentSource(() => hub as never)
 
@@ -305,9 +305,9 @@ describe('Content v4 data collections', () => {
   // What v4's `v3-file-meta` plugin leaves on every file of a collection.
   type File = { meta: Record<string, unknown> }
   const tag = <T extends File | null | undefined>(file: T, type: string): T => file ? { ...file, meta: { ...file.meta, collectionType: type } } : file
-  const docs = comarkContent('docs', { source: fs(join(root, 'docs')) })
-  const authors = comarkContent('authors', { source: fs(join(root, 'authors'), { prefix: '/authors' }) })
-  const hub = contentHub([docs, authors])
+  const docs = createContent('docs', { source: fs(join(root, 'docs')) })
+  const authors = createContent('authors', { source: fs(join(root, 'authors'), { prefix: '/authors' }) })
+  const hub = createContentHub([docs, authors])
   const types: [typeof docs | typeof authors, string][] = [[docs, 'page'], [authors, 'data']]
   const tagged = {
     navigation: () => hub.navigation(),
@@ -351,7 +351,7 @@ describe('Content v4 single source', () => {
   write('1.guide/1.install.md', '---\ntitle: Installation\nnavigation:\n  title: Install\n---\n\n# Installation\n')
   write('2.api/1.config.md', '---\ntitle: Config\n---\n\n# Config\n')
 
-  const v4 = createContentSource(() => comarkContent('content', { source: fs(root) }) as never)
+  const v4 = createContentSource(() => createContent('content', { source: fs(root) }) as never)
 
   it('groups pages by their top-level navigation node and titles them from their frontmatter', async () => {
     expect(await v4.list!(undefined, event)).toEqual([
