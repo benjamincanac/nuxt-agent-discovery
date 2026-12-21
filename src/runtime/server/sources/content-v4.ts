@@ -126,11 +126,26 @@ export function createContentSource(getContent: (event: AgentRequestEvent) => Nu
         }
         if (contentFilters?.length) {
           const query = instance.query().select('meta.key')
+          let none = false
           for (const { field, operator, value } of contentFilters) {
-            query.where(field.includes('.') ? field : columns.get(field) ?? `data.${field}`, operator, value)
+            const column = field.includes('.') ? field : columns.get(field) ?? `data.${field}`
+            // The index only has a column for frontmatter some file sets, and
+            // v3 read a missing one as NULL: `IS NULL` holds, nothing else does.
+            if (column === `data.${field}` && !files.some(file => file.data && Object.hasOwn(file.data, field))) {
+              none ||= operator !== 'IS NULL'
+              continue
+            }
+            // v3 stored the extension without its dot, v4 with it.
+            query.where(column, operator, field === 'extension' && value && !value.startsWith('.') ? `.${value}` : value)
           }
           // The SQL index omits some frontmatter, so keep the original list entries.
-          const keys = new Set((await query.all()).map(row => row.meta!.key))
+          let keys: Set<string>
+          try {
+            keys = new Set(none ? [] : (await query.all()).map(row => row.meta!.key))
+          } catch (error) {
+            console.warn(`[nuxt-agent-discovery] Could not apply the \`contentFilters\` of the \`${contentCollection}\` section:`, error)
+            return null
+          }
           files = files.filter(file => keys.has(file.meta.key))
         }
         collections = [{ name: instance.name, files }]

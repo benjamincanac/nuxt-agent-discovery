@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { comarkContent, contentHub } from 'comark-content'
+import { createContent, createContentHub } from 'comark-content'
 import sqlite from 'comark-content/database/sqlite-node'
 import sqlQuery from 'comark-content/plugins/sql-query'
 import fs from 'comark-content/sources/fs'
@@ -82,9 +82,9 @@ it('resolves Content v4 collection filters in both llms documents', async () => 
   writeFileSync(join(root, 'docs/other.md'), '# Other')
   writeFileSync(join(root, 'guides/theme.md'), '# Theme')
   const plugins = [sqlQuery({ database: sqlite() })]
-  const hub = contentHub([
-    comarkContent('docs', { source: fs(join(root, 'docs'), { prefix: '/docs' }), plugins }),
-    comarkContent('guides', { source: fs(join(root, 'guides'), { prefix: '/docs/templates' }), plugins })
+  const hub = createContentHub([
+    createContent('docs', { source: fs(join(root, 'docs'), { prefix: '/docs' }), plugins }),
+    createContent('guides', { source: fs(join(root, 'guides'), { prefix: '/docs/templates' }), plugins })
   ])
   const source = createContentSource(() => hub as never)
   setAgentContentSource(source)
@@ -107,6 +107,19 @@ it('resolves Content v4 collection filters in both llms documents', async () => 
 
   const entries = await source.list!({ contentCollection: 'docs', contentFilters: [{ field: 'toString', operator: '=', value: 'public' }] }, event)
   expect(entries?.map(entry => entry.route)).toEqual(['/docs/getting-started/install'])
+
+  const routes = async (contentFilters: unknown[]) => (await source.list!({ contentCollection: 'guides', contentFilters }, event))?.map(entry => entry.route)
+  // v3 stored the extension without its dot.
+  expect(await routes([{ field: 'extension', operator: '=', value: 'md' }])).toEqual(['/docs/templates/theme'])
+  // No guide sets `to`, so the index has no column for it.
+  expect(await routes([{ field: 'to', operator: 'IS NULL' }])).toEqual(['/docs/templates/theme'])
+  expect(await routes([{ field: 'to', operator: '=', value: '/elsewhere' }])).toEqual([])
+  expect(await routes([{ field: 'constructor', operator: 'IS NOT NULL' }])).toEqual([])
+  // A column the index lacks resolves the section to nothing rather than failing both documents.
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  expect(await source.list!({ contentCollection: 'guides', contentFilters: [{ field: 'seo.title', operator: '=', value: 'Theme' }] }, event)).toBeNull()
+  expect(warn).toHaveBeenCalledOnce()
+  warn.mockRestore()
 })
 
 describe('llms bridge: llms.txt', () => {
