@@ -1,4 +1,4 @@
-import { comarkContent } from 'comark-content'
+import { createContent } from 'comark-content'
 import fs from 'comark-content/sources/fs'
 import type { ComarkContent } from 'comark-content'
 import { createComarkSource } from '#agent-discovery/comark'
@@ -11,13 +11,13 @@ import { createComarkSource } from '#agent-discovery/comark'
  * construct one for it. The accessor is the seam: it hands the adapter
  * whatever instance the site already has.
  *
- * `comarkContent()` is synchronous and the read methods `init()` lazily, so
+ * `createContent()` is synchronous and the read methods `init()` lazily, so
  * there is nothing to await here and no promise to memoize.
  */
 let content: ComarkContent | undefined
 
 export default createComarkSource(() => {
-  content ??= comarkContent({
+  content ??= createContent({
     source: fs(useRuntimeConfig().contentDir as string)
   })
   return content
