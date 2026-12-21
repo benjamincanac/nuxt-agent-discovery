@@ -132,6 +132,23 @@ async function listPages(adapter: NonNullable<typeof source>, selector: Record<s
   return normalizeAgentEntries((await adapter.list?.(selector, event)) || []).filter(entry => !isExcluded(entry.route, config))
 }
 
+/**
+ * Each section's pages, `null` for one carrying its own links. A section whose
+ * listing rejects is left out with a warning, and `failed` keeps the caller
+ * from listing every page in its place.
+ */
+async function listSections(adapter: NonNullable<typeof source>, sections: LlmsSection[], event: AgentRequestEvent, config: NegotiationConfig) {
+  let failed = false
+  const resolved = await mapLimit(sections, section => section.links?.length
+    ? null
+    : listPages(adapter, section, event, config).catch((error) => {
+        failed = true
+        console.warn(`[nuxt-agent-discovery] Left the \`${section.title}\` section out of the llms documents, listing it failed:`, error)
+        return null
+      }))
+  return { resolved, failed }
+}
+
 function toLink(entry: AgentListEntry, domain: string) {
   return {
     title: entry.title || entry.route,
@@ -191,9 +208,7 @@ export function createLlmsBridge() {
       const adapter = source
 
       // A section that already carries links owns its curation and is left alone.
-      const resolved = await mapLimit(options.sections, section => section.links?.length
-        ? null
-        : listPages(adapter, section, event, config))
+      const { resolved, failed } = await listSections(adapter, options.sections, event, config)
 
       const unresolved: LlmsSection[] = []
       for (const [index, section] of options.sections.entries()) {
@@ -216,7 +231,7 @@ export function createLlmsBridge() {
       // "Documentation Sets" section `nuxt-llms` contributes points at
       // `llms-full.txt`, and API endpoints are not documentation either.
       const hasPageLinks = options.sections.some(section => section.links?.some(link => pageRoute(config, link.href, domain)))
-      if (!hasPageLinks) {
+      if (!hasPageLinks && !failed) {
         for (const [title, group] of groupBySection(await listPages(adapter, undefined, event, config))) {
           options.sections.push({
             title,
@@ -297,9 +312,7 @@ export function createLlmsBridge() {
     // Selectors resolved together, then added in section order: the dedupe keeps
     // the first route it sees, so declaration order is the document's order.
     const sections = options.sections || []
-    const resolved = await mapLimit(sections, section => section.links?.length
-      ? null
-      : listPages(adapter, section, event, config))
+    const { resolved, failed } = await listSections(adapter, sections, event, config)
     for (const [index, section] of sections.entries()) {
       for (const entry of resolved[index] || []) {
         add(entry.route)
@@ -313,7 +326,7 @@ export function createLlmsBridge() {
       }
     }
     // No section named a page, so render them all, matching what `llms.txt` lists.
-    if (!routes.length) {
+    if (!routes.length && !failed) {
       for (const entry of await listPages(adapter, undefined, event, config)) {
         add(entry.route)
       }

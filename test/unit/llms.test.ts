@@ -80,7 +80,7 @@ it('resolves Content v4 collection filters in both llms documents', async () => 
   writeFileSync(join(root, 'docs/getting-started/install.md'), '---\ntoString: public\n---\n# Install')
   writeFileSync(join(root, 'docs/getting-started/redirect.md'), '---\nto: /elsewhere\n---\n# Redirect')
   writeFileSync(join(root, 'docs/other.md'), '# Other')
-  writeFileSync(join(root, 'guides/theme.md'), '# Theme')
+  writeFileSync(join(root, 'guides/theme.md'), '---\nseo:\n  title: Theme guide\n  og:\n    image: /theme.png\n---\n# Theme')
   const plugins = [sqlQuery({ database: sqlite() })]
   const hub = createContentHub([
     createContent('docs', { source: fs(join(root, 'docs'), { prefix: '/docs' }), plugins }),
@@ -115,11 +115,25 @@ it('resolves Content v4 collection filters in both llms documents', async () => 
   expect(await routes([{ field: 'to', operator: 'IS NULL' }])).toEqual(['/docs/templates/theme'])
   expect(await routes([{ field: 'to', operator: '=', value: '/elsewhere' }])).toEqual([])
   expect(await routes([{ field: 'constructor', operator: 'IS NOT NULL' }])).toEqual([])
-  // A column the index lacks resolves the section to nothing rather than failing both documents.
+  // The index flattens one level of frontmatter into `data.seo.title`.
+  expect(await routes([{ field: 'seo.title', operator: '=', value: 'Theme guide' }])).toEqual(['/docs/templates/theme'])
+  expect(await routes([{ field: 'seo.description', operator: 'IS NULL' }])).toEqual(['/docs/templates/theme'])
+
+  // Deeper frontmatter has no column, so both documents drop the failing section and list no other page.
+  const failing = [{ title: 'Images', contentCollection: 'guides', contentFilters: [{ field: 'seo.og.image', operator: '=', value: '/theme.png' }] }]
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-  expect(await source.list!({ contentCollection: 'guides', contentFilters: [{ field: 'seo.title', operator: '=', value: 'Theme' }] }, event)).toBeNull()
-  expect(warn).toHaveBeenCalledOnce()
-  warn.mockRestore()
+  try {
+    const failed = { sections: structuredClone(failing) }
+    await bridge.generate(event, failed)
+    expect(failed.sections).toEqual([])
+    const failedContents: string[] = []
+    await bridge.generateFull(event, { sections: failing }, failedContents)
+    expect(failedContents).toEqual([])
+    expect(warn).toHaveBeenCalledTimes(2)
+    expect(String(warn.mock.calls[0]![0])).toContain('Images')
+  } finally {
+    warn.mockRestore()
+  }
 })
 
 describe('llms bridge: llms.txt', () => {

@@ -128,10 +128,11 @@ export function createContentSource(getContent: (event: AgentRequestEvent) => Nu
           const query = instance.query().select('meta.key')
           let none = false
           for (const { field, operator, value } of contentFilters) {
-            const column = field.includes('.') ? field : columns.get(field) ?? `data.${field}`
+            // The index flattens one level of frontmatter, so `seo.title` is `data.seo.title`.
+            const column = columns.get(field) ?? `data.${field}`
             // The index only has a column for frontmatter some file sets, and
             // v3 read a missing one as NULL: `IS NULL` holds, nothing else does.
-            if (column === `data.${field}` && !files.some(file => file.data && Object.hasOwn(file.data, field))) {
+            if (column === `data.${field}` && !files.some(file => field.split('.').reduce<unknown>((node, key) => node && typeof node === 'object' && Object.hasOwn(node, key) ? (node as Record<string, unknown>)[key] : undefined, file.data) !== undefined)) {
               none ||= operator !== 'IS NULL'
               continue
             }
@@ -139,13 +140,8 @@ export function createContentSource(getContent: (event: AgentRequestEvent) => Nu
             query.where(column, operator, field === 'extension' && value && !value.startsWith('.') ? `.${value}` : value)
           }
           // The SQL index omits some frontmatter, so keep the original list entries.
-          let keys: Set<string>
-          try {
-            keys = new Set(none ? [] : (await query.all()).map(row => row.meta!.key))
-          } catch (error) {
-            console.warn(`[nuxt-agent-discovery] Could not apply the \`contentFilters\` of the \`${contentCollection}\` section:`, error)
-            return null
-          }
+          // A field nested deeper than the index flattens throws, and the bridge drops the section.
+          const keys = new Set(none ? [] : (await query.all()).map(row => row.meta!.key))
           files = files.filter(file => keys.has(file.meta.key))
         }
         collections = [{ name: instance.name, files }]
