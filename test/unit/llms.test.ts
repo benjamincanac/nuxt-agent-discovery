@@ -119,16 +119,21 @@ it('resolves Content v4 collection filters in both llms documents', async () => 
   expect(await routes([{ field: 'seo.title', operator: '=', value: 'Theme guide' }])).toEqual(['/docs/templates/theme'])
   expect(await routes([{ field: 'seo.description', operator: 'IS NULL' }])).toEqual(['/docs/templates/theme'])
 
-  // Deeper frontmatter has no column, so both documents drop the failing section and list no other page.
-  const failing = [{ title: 'Images', contentCollection: 'guides', contentFilters: [{ field: 'seo.og.image', operator: '=', value: '/theme.png' }] }]
+  // A section that matches nothing, or whose query fails, lists no other page in either document.
+  const empty = async (section: object) => {
+    const sections = [section] as LlmsOptions['sections']
+    const options = { sections: structuredClone(sections) }
+    await bridge.generate(event, options)
+    expect(options.sections).toEqual([])
+    const emptyContents: string[] = []
+    await bridge.generateFull(event, { sections }, emptyContents)
+    expect(emptyContents).toEqual([])
+  }
+  await empty({ title: 'Redirects', contentCollection: 'guides', contentFilters: [{ field: 'to', operator: '=', value: '/elsewhere' }] })
+  // Deeper frontmatter has no column, so the query fails.
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
   try {
-    const failed = { sections: structuredClone(failing) }
-    await bridge.generate(event, failed)
-    expect(failed.sections).toEqual([])
-    const failedContents: string[] = []
-    await bridge.generateFull(event, { sections: failing }, failedContents)
-    expect(failedContents).toEqual([])
+    await empty({ title: 'Images', contentCollection: 'guides', contentFilters: [{ field: 'seo.og.image', operator: '=', value: '/theme.png' }] })
     expect(warn).toHaveBeenCalledTimes(2)
     expect(String(warn.mock.calls[0]![0])).toContain('Images')
   } finally {
@@ -256,6 +261,13 @@ describe('llms bridge: llms.txt', () => {
       'https://example.com/raw/docs/100%25.md'
     ])
     expect(hrefs(options)).toEqual((await listAgentPages(event)).map(page => page.rawUrl))
+  })
+
+  it('lists every page when the adapter owns no section selector', async () => {
+    const options: LlmsOptions = { domain: 'https://example.com', sections: [{ title: 'Guide', navigation: '/guide' } as never] }
+    await createLlmsBridge().generate(event, options)
+
+    expect(hrefs(options)).toEqual(['https://example.com/raw/docs/a.md', 'https://example.com/raw/docs/b.md'])
   })
 
   it('survives options with no sections', async () => {
