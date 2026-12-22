@@ -46,6 +46,9 @@ const pageTitle = (file: ListedFile) => file.data?.title || file.data?.seo?.titl
 /** A v3 `data` collection holds Markdown too, which v3 never served as a page. */
 const isData = (file: { meta: object }) => (file.meta as FileMeta).collectionType === 'data'
 
+// A page collection can hold an index.yml, which must leave the homepage to the index hook.
+const isMarkdownPage = (file: { meta: object }) => 'type' in file.meta && file.meta.type === 'text/markdown' && !isData(file)
+
 /** Every instance's files, in hub order. */
 async function listInstances(content: NuxtContent): Promise<{ name: string, files: ListedFile[] }[]> {
   const instances = content.instances || [content as ContentInstance]
@@ -75,7 +78,7 @@ function pagesOnly(content: NuxtContent): ComarkLikeContent {
   return {
     async get(key, opts) {
       const file = await content.get(key, opts)
-      return file && isData(file) ? null : file
+      return file && isMarkdownPage(file) ? file : null
     },
     async navigation() {
       const files = (await listInstances(content)).flatMap(instance => instance.files)
@@ -150,8 +153,7 @@ export function createContentSource(getContent: (event: AgentRequestEvent) => Nu
       }
 
       return collections.flatMap(({ name, files }) => files
-        // Markdown only, the pages v4 applies the v3 page defaults to.
-        .filter(file => file.meta.type === 'text/markdown' && !isData(file))
+        .filter(isMarkdownPage)
         // By `stem`, as v3 orders its query, with the homepage back on top.
         .sort((a, b) => Number(b.path === '/') - Number(a.path === '/') || (a.meta.stem < b.meta.stem ? -1 : a.meta.stem > b.meta.stem ? 1 : 0))
         .map((file): AgentListEntry => ({
