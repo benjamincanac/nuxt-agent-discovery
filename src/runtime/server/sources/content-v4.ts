@@ -24,7 +24,13 @@ interface ContentInstance extends Partial<SqlQueryMethods> {
 
 interface ContentSelector {
   contentCollection?: string
-  contentFilters?: { field: string, operator: SQLOperator, value?: string }[]
+  contentFilters?: ContentFilter[]
+}
+
+interface ContentFilter {
+  field: string
+  operator: SQLOperator
+  value?: string
 }
 
 // v3's flat field names address identity columns or frontmatter in the v4 index.
@@ -46,8 +52,42 @@ const pageTitle = (file: ListedFile) => file.data?.title || file.data?.seo?.titl
 /** A v3 `data` collection holds Markdown too, which v3 never served as a page. */
 const isData = (file: { meta: object }) => (file.meta as FileMeta).collectionType === 'data'
 
-// A page collection can hold an index.yml, which must leave the homepage to the index hook.
-const isMarkdownPage = (file: { meta: object }) => 'type' in file.meta && file.meta.type === 'text/markdown' && !isData(file)
+/** comark gives a `.markdown` file no MIME type, only its extension. */
+const isMarkdownPage = (file: { meta: object }) => {
+  const { type, extension } = file.meta as { type?: string, extension?: string }
+  return (type === 'text/markdown' || extension === '.markdown') && !isData(file)
+}
+
+/** A frontmatter field by its v3 name, dotted for a nested one. */
+const pick = (data: unknown, field: string) => field.split('.').reduce<unknown>((node, key) => node && typeof node === 'object' && Object.hasOwn(node, key) ? (node as Record<string, unknown>)[key] : undefined, data)
+
+const isObject = (value: unknown) => !!value && typeof value === 'object' && !Array.isArray(value)
+
+/**
+ * A filter on an object field, read as v3 did: it stored the object as JSON
+ * text, where the v4 index flattens it into one column per key and leaves no
+ * column for the field itself.
+ */
+function matchesObjectFilter(data: unknown, { field, operator, value }: ContentFilter): boolean {
+  const raw = pick(data, field)
+  const text = raw === undefined || raw === null ? null : typeof raw === 'object' ? JSON.stringify(raw) : String(raw)
+  if (operator === 'IS NULL' || operator === 'IS NOT NULL') {
+    return (text === null) === (operator === 'IS NULL')
+  }
+  if (text === null) {
+    return false
+  }
+  switch (operator) {
+    case '=': return text === value
+    case '<>': return text !== value
+    case 'LIKE':
+    case 'NOT LIKE': {
+      const pattern = (value ?? '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*').replace(/_/g, '.')
+      return new RegExp(`^${pattern}$`, 'is').test(text) === (operator === 'LIKE')
+    }
+  }
+  throw new Error(`\`${operator}\` is not supported on the object field \`${field}\``)
+}
 
 /** Every instance's files, in hub order. */
 async function listInstances(content: NuxtContent): Promise<{ name: string, files: ListedFile[] }[]> {
@@ -78,7 +118,8 @@ function pagesOnly(content: NuxtContent): ComarkLikeContent {
   return {
     async get(key, opts) {
       const file = await content.get(key, opts)
-      return file && isMarkdownPage(file) ? file : null
+      // A page collection can hold an index.yml, which leaves the homepage to the index hook.
+      return !file || isData(file) || (key === '/' && !isMarkdownPage(file)) ? null : file
     },
     async navigation() {
       const files = (await listInstances(content)).flatMap(instance => instance.files)
@@ -129,23 +170,35 @@ export function createContentSource(getContent: (event: AgentRequestEvent) => Nu
         }
         if (contentFilters?.length) {
           const query = instance.query().select('meta.key')
+          const objectFilters: ContentFilter[] = []
+          let queried = false
           let none = false
-          for (const { field, operator, value } of contentFilters) {
+          for (const filter of contentFilters) {
+            const { field, operator, value } = filter
             // The index flattens one level of frontmatter, so `seo.title` is `data.seo.title`.
             const column = columns.get(field) ?? `data.${field}`
-            // The index only has a column for frontmatter some file sets, and
-            // v3 read a missing one as NULL: `IS NULL` holds, nothing else does.
-            if (column === `data.${field}` && !files.some(file => field.split('.').reduce<unknown>((node, key) => node && typeof node === 'object' && Object.hasOwn(node, key) ? (node as Record<string, unknown>)[key] : undefined, file.data) !== undefined)) {
-              none ||= operator !== 'IS NULL'
-              continue
+            if (column === `data.${field}`) {
+              const values = files.map(file => pick(file.data, field))
+              // The index only has a column for frontmatter some file sets, and
+              // v3 read a missing one as NULL: `IS NULL` holds, nothing else does.
+              if (values.every(item => item === undefined)) {
+                none ||= operator !== 'IS NULL'
+                continue
+              }
+              // Its column holds NULL wherever the field is an object.
+              if (values.some(isObject)) {
+                objectFilters.push(filter)
+                continue
+              }
             }
             // v3 stored the extension without its dot, v4 with it.
-            query.where(column, operator, field === 'extension' && value && !value.startsWith('.') ? `.${value}` : value)
+            query.where(column, operator, field === 'extension' && typeof value === 'string' && !value.startsWith('.') ? `.${value}` : value)
+            queried = true
           }
           // The SQL index omits some frontmatter, so keep the original list entries.
           // A field nested deeper than the index flattens throws, and the bridge drops the section.
-          const keys = new Set(none ? [] : (await query.all()).map(row => row.meta!.key))
-          files = files.filter(file => keys.has(file.meta.key))
+          const keys = none ? new Set<string>() : queried ? new Set((await query.all()).map(row => row.meta!.key)) : null
+          files = files.filter(file => (!keys || keys.has(file.meta.key)) && objectFilters.every(filter => matchesObjectFilter(file.data, filter)))
         }
         collections = [{ name: instance.name, files }]
       } else {

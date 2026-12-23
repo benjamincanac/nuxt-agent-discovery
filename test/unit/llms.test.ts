@@ -141,6 +141,38 @@ it('resolves Content v4 collection filters in both llms documents', async () => 
   }
 })
 
+it('reads Content v4 object fields and `.markdown` pages as v3 did', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'agent-discovery-llms-'))
+  writeFileSync(join(root, 'icon.md'), '---\nnavigation:\n  icon: i-lucide-x\n---\n# Icon')
+  writeFileSync(join(root, 'hidden.md'), '---\nnavigation: false\n---\n# Hidden')
+  writeFileSync(join(root, 'plain.markdown'), '# Plain')
+  const source = createContentSource(() => createContentHub([
+    createContent('docs', { source: fs(root), plugins: [sqlQuery({ database: sqlite() })] })
+  ]) as never)
+  setAgentContentSource(source)
+
+  // The index has a `data.navigation` column, NULL wherever the field is an object.
+  const routes = async (contentFilters: unknown[]) => (await source.list!({ contentCollection: 'docs', contentFilters }, event))?.map(entry => entry.route)
+  expect(await routes([])).toEqual(['/hidden', '/icon', '/plain'])
+  expect(await routes([{ field: 'navigation', operator: '<>', value: 'false' }])).toEqual(['/icon'])
+  expect(await routes([{ field: 'navigation', operator: 'IS NOT NULL' }, { field: 'path', operator: 'LIKE', value: '/i%' }])).toEqual(['/icon'])
+  expect(await routes([{ field: 'navigation', operator: 'LIKE', value: '%lucide%' }])).toEqual(['/icon'])
+  await expect(routes([{ field: 'navigation', operator: '>', value: 'a' }])).rejects.toThrow('`>` is not supported')
+
+  // A failed section is left out even when it carries prose.
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    const options: LlmsOptions = { sections: [
+      { title: 'Broken', description: 'Never shown.', contentCollection: 'docs', contentFilters: [{ field: 'navigation', operator: '>', value: 'a' }] },
+      { title: 'Empty', description: 'Kept.', contentCollection: 'docs', contentFilters: [{ field: 'navigation', operator: '=', value: 'true' }] }
+    ] as never }
+    await createLlmsBridge().generate(event, options)
+    expect(options.sections.map(section => section.title)).toEqual(['Empty'])
+  } finally {
+    warn.mockRestore()
+  }
+})
+
 describe('llms bridge: llms.txt', () => {
   it('skips excluded pages in a section the adapter resolves', async () => {
     const options: LlmsOptions = { domain: 'https://example.com', sections: [{ title: 'Docs', contentCollection: 'docs' } as never] }

@@ -102,6 +102,17 @@ describe('getAgentDocument: homepage', () => {
     })
   })
 
+  it('still serves the Content v4 pages navigation lists that are not `.md` files', async () => {
+    const files: Record<string, object> = {
+      '/plain': { meta: { kind: 'document', type: '', extension: '.markdown', collectionType: 'page' }, data: { title: 'Plain' }, nodes: [] },
+      '/enterprise': { meta: { kind: 'document', type: '', extension: '.yml', collectionType: 'page' }, data: { title: 'Enterprise' }, nodes: [] }
+    }
+    setAgentContentSource(createContentSource(() => ({ get: async (key: string) => files[key] as never, navigation: async () => [] })))
+
+    await expect(getAgentDocument(event, '/plain')).resolves.toMatchObject({ title: 'Plain' })
+    await expect(getAgentDocument(event, '/enterprise')).resolves.toMatchObject({ title: 'Enterprise' })
+  })
+
   it('appends the resources block between the body and the sitemap footer', async () => {
     setAgentContentSource({
       async get(route) {

@@ -135,12 +135,14 @@ async function listPages(adapter: NonNullable<typeof source>, selector: Record<s
 
 /**
  * Each section's pages, `null` for one carrying its own links or a selector the
- * adapter doesn't own. A section whose listing rejects is left out with a warning.
- * `selected` is set once the adapter answered or failed a selector: the site
- * chose its pages, so the caller must not list every page in their place.
+ * adapter doesn't own. A section whose listing rejects is in `failed`, and left
+ * out with a warning. `selected` is set once the adapter answered or failed a
+ * selector: the site chose its pages, so the caller must not list every page in
+ * their place.
  */
 async function listSections(adapter: NonNullable<typeof source>, sections: LlmsSection[], event: AgentRequestEvent, config: NegotiationConfig) {
   let selected = false
+  const failed = new Set<LlmsSection>()
   const resolved = await mapLimit(sections, section => section.links?.length
     ? null
     : listPages(adapter, section, event, config).then((entries) => {
@@ -148,10 +150,11 @@ async function listSections(adapter: NonNullable<typeof source>, sections: LlmsS
         return entries
       }, (error) => {
         selected = true
+        failed.add(section)
         console.warn(`[nuxt-agent-discovery] Left the \`${section.title}\` section out of the llms documents, listing it failed:`, error)
         return null
       }))
-  return { resolved, selected }
+  return { resolved, selected, failed }
 }
 
 function toLink(entry: AgentListEntry, domain: string) {
@@ -213,7 +216,7 @@ export function createLlmsBridge() {
       const adapter = source
 
       // A section that already carries links owns its curation and is left alone.
-      const { resolved, selected } = await listSections(adapter, options.sections, event, config)
+      const { resolved, selected, failed } = await listSections(adapter, options.sections, event, config)
 
       const unresolved: LlmsSection[] = []
       for (const [index, section] of options.sections.entries()) {
@@ -223,8 +226,9 @@ export function createLlmsBridge() {
         const entries = resolved[index]
         if (entries?.length) {
           section.links = entries.map(entry => toLink(entry, domain))
-        } else if (!section.description) {
-          // Neither links nor prose renders as a dangling heading.
+        } else if (!section.description || failed.has(section)) {
+          // Neither links nor prose renders as a dangling heading, and a
+          // failed listing must not keep the prose around a missing list.
           unresolved.push(section)
         }
       }
