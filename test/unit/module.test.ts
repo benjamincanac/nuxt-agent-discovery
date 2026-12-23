@@ -1291,14 +1291,41 @@ describe('module setup: content source', () => {
     expect(nuxt.options.nitro.alias?.['#agent-discovery/source']).toMatch(/agent-source$/)
   })
 
-  it('keeps the v4 source out of the aliases Nuxt writes to the tsconfig paths', async () => {
+  function contentV4Modules() {
     const modulesDir = join(mkdtempSync(join(tmpdir(), 'agent-discovery-content-v4-')), 'node_modules')
     const contentDir = join(modulesDir, '@nuxt', 'content')
     mkdirSync(join(contentDir, 'dist'), { recursive: true })
     writeFileSync(join(contentDir, 'package.json'), JSON.stringify({ name: '@nuxt/content', version: '4.0.0', type: 'module', exports: './dist/module.mjs' }))
     writeFileSync(join(contentDir, 'dist', 'module.mjs'), 'export default {}\n')
+    return [modulesDir]
+  }
 
-    const nuxt = await runModule({}, {}, undefined, undefined, { modulesDir: [modulesDir] })
+  it('types collection sections only in Content v4 compatibility mode', async () => {
+    const modulesDir = contentV4Modules()
+    const ts = await import('typescript')
+    for (const content of [{}, { compatibilityVersion: 4 }]) {
+      const nuxt = await runModule({}, {}, undefined, (nuxt) => {
+        nuxt.options._installedModules.push({ meta: { name: 'nuxt-llms' } })
+      }, { modulesDir, content })
+      const templates = nuxt.options.build.templates as { filename: string, getContents: () => string }[]
+      const types = templates.find(t => t.filename === 'agent-discovery/llms.d.ts')!.getContents()
+      const file = join(modulesDir[0]!, '..', 'sections.ts')
+      writeFileSync(file, `${types}
+import type { LLMsSection } from 'nuxt-llms'
+const sections: LLMsSection[] = [
+  { title: 'Docs', navigation: '/docs' },
+  ${content.compatibilityVersion === 4 ? '// @ts-expect-error' : ''}
+  { title: 'Start', contentCollection: 'docs', contentFilters: [{ field: 'path', operator: 'LIKE', value: '/docs/getting-started%' }, { field: 'to', operator: 'IS NULL' }] },
+  // @ts-expect-error
+  { title: 'Invalid', contentCollection: 'docs', contentFilters: [{ field: 'path', operator: 'INVALID' }] }
+]`)
+      const program = ts.createProgram([file], { paths: { 'nuxt-llms': [join(process.cwd(), 'node_modules/nuxt-llms/dist/module.d.mts')] }, skipLibCheck: true, types: [] })
+      expect(program.getSemanticDiagnostics(program.getSourceFile(file)).map(d => d.messageText)).toEqual([])
+    }
+  })
+
+  it('keeps the v4 source out of the aliases Nuxt writes to the tsconfig paths', async () => {
+    const nuxt = await runModule({}, {}, undefined, undefined, { modulesDir: contentV4Modules() })
 
     expect(nuxt.options.nitro.alias?.['#agent-discovery/source']).toMatch(/sources[\\/]content-v4-entry$/)
     expect(nuxt.options.alias).not.toHaveProperty('#agent-discovery/source')

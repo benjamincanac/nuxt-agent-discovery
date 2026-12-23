@@ -1,5 +1,8 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import type { H3Event } from 'h3'
+import { createContentSource } from '../../src/runtime/server/sources/content-v4'
+import * as server from '../../src/runtime/server/utils/server.legacy'
+import type { AgentIndex } from '../../src/runtime/shared/types'
 
 /**
  * `getAgentDocument()` is the resolver behind `/raw/**.md`, so the two must
@@ -76,6 +79,38 @@ describe('getAgentDocument: homepage', () => {
       { href: '/llms.txt', rel: 'describedby', title: 'llms.txt: index of the site for LLMs' },
       { href: '/', rel: 'alternate' }
     ])
+  })
+
+  it('renders the index hook for a Content v4 page collection backed by index.yml', async () => {
+    const file = {
+      meta: { kind: 'document', type: '', collectionType: 'page' },
+      data: { title: 'YAML landing' },
+      nodes: []
+    }
+    setAgentContentSource(createContentSource(() => ({ get: async () => file, navigation: async () => [] })))
+    using hook = vi.spyOn(server, 'callServerHook')
+    hook.mockImplementationOnce(async (name, _, index) => {
+      expect(name).toBe('agent-discovery:index')
+      const page = index as AgentIndex
+      page.title = 'Nuxt UI'
+      page.body.push('Build your first app.')
+    })
+
+    await expect(getAgentDocument(event, '/')).resolves.toMatchObject({
+      title: 'Nuxt UI',
+      markdown: expect.stringContaining('# Nuxt UI\n\nBuild your first app.\n\n## Resources for Agents')
+    })
+  })
+
+  it('still serves the Content v4 pages navigation lists that are not `.md` files', async () => {
+    const files: Record<string, object> = {
+      '/plain': { meta: { kind: 'document', type: '', extension: '.markdown', collectionType: 'page' }, data: { title: 'Plain' }, nodes: [] },
+      '/enterprise': { meta: { kind: 'document', type: '', extension: '.yml', collectionType: 'page' }, data: { title: 'Enterprise' }, nodes: [] }
+    }
+    setAgentContentSource(createContentSource(() => ({ get: async (key: string) => files[key] as never, navigation: async () => [] })))
+
+    await expect(getAgentDocument(event, '/plain')).resolves.toMatchObject({ title: 'Plain' })
+    await expect(getAgentDocument(event, '/enterprise')).resolves.toMatchObject({ title: 'Enterprise' })
   })
 
   it('appends the resources block between the body and the sitemap footer', async () => {

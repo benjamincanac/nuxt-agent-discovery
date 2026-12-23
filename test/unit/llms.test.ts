@@ -1,4 +1,12 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createContent, createContentHub } from 'comark-content'
+import sqlite from 'comark-content/database/sqlite-node'
+import sqlQuery from 'comark-content/plugins/sql-query'
+import fs from 'comark-content/sources/fs'
 import { beforeEach, describe, it, expect, vi } from 'vitest'
+import { createContentSource } from '../../src/runtime/server/sources/content-v4'
 import type { AgentContentSource } from '../../src/runtime/shared/types'
 import type { LlmsOptions } from '../../src/runtime/server/utils/llms'
 
@@ -64,6 +72,106 @@ beforeEach(() => {
 })
 
 const hrefs = (options: LlmsOptions) => options.sections.flatMap(section => (section.links || []).map(link => link.href))
+
+it('resolves Content v4 collection filters in both llms documents', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'agent-discovery-llms-'))
+  mkdirSync(join(root, 'docs/getting-started'), { recursive: true })
+  mkdirSync(join(root, 'guides'))
+  writeFileSync(join(root, 'docs/getting-started/install.md'), '---\ntoString: public\n---\n# Install')
+  writeFileSync(join(root, 'docs/getting-started/redirect.md'), '---\nto: /elsewhere\n---\n# Redirect')
+  writeFileSync(join(root, 'docs/other.md'), '# Other')
+  writeFileSync(join(root, 'guides/theme.md'), '---\nseo:\n  title: Theme guide\n  og:\n    image: /theme.png\n---\n# Theme')
+  const plugins = [sqlQuery({ database: sqlite() })]
+  const hub = createContentHub([
+    createContent('docs', { source: fs(join(root, 'docs'), { prefix: '/docs' }), plugins }),
+    createContent('guides', { source: fs(join(root, 'guides'), { prefix: '/docs/templates' }), plugins })
+  ])
+  const source = createContentSource(() => hub as never)
+  setAgentContentSource(source)
+  const sections = [
+    { title: 'Start', contentCollection: 'docs', contentFilters: [
+      { field: 'path', operator: 'LIKE', value: '/docs/getting-started%' },
+      { field: 'to', operator: 'IS NULL' }
+    ] },
+    { title: 'Guides', contentCollection: 'guides' },
+    { title: 'Manual', contentCollection: 'docs', links: [{ title: 'External', href: 'https://nuxt.com' }] }
+  ]
+  const options = { sections: structuredClone(sections) }
+  const bridge = createLlmsBridge()
+  await bridge.generate(event, options)
+  expect(options.sections.map(section => section.title)).toEqual(['Start', 'Guides', 'Manual'])
+  expect(hrefs(options)).toEqual(['https://example.com/raw/docs/getting-started/install.md', 'https://example.com/raw/docs/templates/theme.md', 'https://nuxt.com'])
+  const contents: string[] = []
+  await bridge.generateFull(event, { sections }, contents)
+  expect(contents.map(page => page.trim())).toEqual(['# Install', '# Theme'])
+
+  const entries = await source.list!({ contentCollection: 'docs', contentFilters: [{ field: 'toString', operator: '=', value: 'public' }] }, event)
+  expect(entries?.map(entry => entry.route)).toEqual(['/docs/getting-started/install'])
+
+  const routes = async (contentFilters: unknown[]) => (await source.list!({ contentCollection: 'guides', contentFilters }, event))?.map(entry => entry.route)
+  // v3 stored the extension without its dot.
+  expect(await routes([{ field: 'extension', operator: '=', value: 'md' }])).toEqual(['/docs/templates/theme'])
+  // No guide sets `to`, so the index has no column for it.
+  expect(await routes([{ field: 'to', operator: 'IS NULL' }])).toEqual(['/docs/templates/theme'])
+  expect(await routes([{ field: 'to', operator: '=', value: '/elsewhere' }])).toEqual([])
+  expect(await routes([{ field: 'constructor', operator: 'IS NOT NULL' }])).toEqual([])
+  // The index flattens one level of frontmatter into `data.seo.title`.
+  expect(await routes([{ field: 'seo.title', operator: '=', value: 'Theme guide' }])).toEqual(['/docs/templates/theme'])
+  expect(await routes([{ field: 'seo.description', operator: 'IS NULL' }])).toEqual(['/docs/templates/theme'])
+
+  // A section that matches nothing, or whose query fails, lists no other page in either document.
+  const empty = async (section: object) => {
+    const sections = [section] as LlmsOptions['sections']
+    const options = { sections: structuredClone(sections) }
+    await bridge.generate(event, options)
+    expect(options.sections).toEqual([])
+    const emptyContents: string[] = []
+    await bridge.generateFull(event, { sections }, emptyContents)
+    expect(emptyContents).toEqual([])
+  }
+  await empty({ title: 'Redirects', contentCollection: 'guides', contentFilters: [{ field: 'to', operator: '=', value: '/elsewhere' }] })
+  // Deeper frontmatter has no column, so the query fails.
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    await empty({ title: 'Images', contentCollection: 'guides', contentFilters: [{ field: 'seo.og.image', operator: '=', value: '/theme.png' }] })
+    expect(warn).toHaveBeenCalledTimes(2)
+    expect(String(warn.mock.calls[0]![0])).toContain('Images')
+  } finally {
+    warn.mockRestore()
+  }
+})
+
+it('reads Content v4 object fields and `.markdown` pages as v3 did', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'agent-discovery-llms-'))
+  writeFileSync(join(root, 'icon.md'), '---\nnavigation:\n  icon: i-lucide-x\n---\n# Icon')
+  writeFileSync(join(root, 'hidden.md'), '---\nnavigation: false\n---\n# Hidden')
+  writeFileSync(join(root, 'plain.markdown'), '# Plain')
+  const source = createContentSource(() => createContentHub([
+    createContent('docs', { source: fs(root), plugins: [sqlQuery({ database: sqlite() })] })
+  ]) as never)
+  setAgentContentSource(source)
+
+  // The index has a `data.navigation` column, NULL wherever the field is an object.
+  const routes = async (contentFilters: unknown[]) => (await source.list!({ contentCollection: 'docs', contentFilters }, event))?.map(entry => entry.route)
+  expect(await routes([])).toEqual(['/hidden', '/icon', '/plain'])
+  expect(await routes([{ field: 'navigation', operator: '<>', value: 'false' }])).toEqual(['/icon'])
+  expect(await routes([{ field: 'navigation', operator: 'IS NOT NULL' }, { field: 'path', operator: 'LIKE', value: '/i%' }])).toEqual(['/icon'])
+  expect(await routes([{ field: 'navigation', operator: 'LIKE', value: '%lucide%' }])).toEqual(['/icon'])
+  await expect(routes([{ field: 'navigation', operator: '>', value: 'a' }])).rejects.toThrow('`>` is not supported')
+
+  // A failed section is left out even when it carries prose.
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    const options: LlmsOptions = { sections: [
+      { title: 'Broken', description: 'Never shown.', contentCollection: 'docs', contentFilters: [{ field: 'navigation', operator: '>', value: 'a' }] },
+      { title: 'Empty', description: 'Kept.', contentCollection: 'docs', contentFilters: [{ field: 'navigation', operator: '=', value: 'true' }] }
+    ] as never }
+    await createLlmsBridge().generate(event, options)
+    expect(options.sections.map(section => section.title)).toEqual(['Empty'])
+  } finally {
+    warn.mockRestore()
+  }
+})
 
 describe('llms bridge: llms.txt', () => {
   it('skips excluded pages in a section the adapter resolves', async () => {
@@ -185,6 +293,13 @@ describe('llms bridge: llms.txt', () => {
       'https://example.com/raw/docs/100%25.md'
     ])
     expect(hrefs(options)).toEqual((await listAgentPages(event)).map(page => page.rawUrl))
+  })
+
+  it('lists every page when the adapter owns no section selector', async () => {
+    const options: LlmsOptions = { domain: 'https://example.com', sections: [{ title: 'Guide', navigation: '/guide' } as never] }
+    await createLlmsBridge().generate(event, options)
+
+    expect(hrefs(options)).toEqual(['https://example.com/raw/docs/a.md', 'https://example.com/raw/docs/b.md'])
   })
 
   it('survives options with no sections', async () => {

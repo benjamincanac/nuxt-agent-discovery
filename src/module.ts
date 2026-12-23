@@ -789,15 +789,24 @@ export {}
       disableContentRawMarkdown(nuxt)
     }
 
-    // The comark adapter's selector key. `@nuxt/content` v3 declares its own
-    // `contentCollection`, so only the other sources need this one.
+    // Content v3 declares its own section types. v4 defaults to v3 queries but drops the llms feature.
     if (hasLlms && sourcePath && (contentV4 || !builtinContentSource)) {
+      const { content } = nuxt.options as { content?: { compatibilityVersion?: number } }
+      const collections = builtinContentSource && content?.compatibilityVersion !== 4
       const sectionTypes = addTypeTemplate({
         filename: 'agent-discovery/llms.d.ts',
         getContents: () => `declare module 'nuxt-llms' {
   interface LLMsSection {
     /** Navigation path whose subtree the section lists, e.g. \`/getting-started\`. */
-    navigation?: string
+    navigation?: string${collections
+      ? `
+    contentCollection?: string
+    contentFilters?: Array<{
+      field: string
+      operator: '=' | '>=' | '<=' | '>' | '<' | '<>' | 'IN' | 'NOT IN' | 'BETWEEN' | 'NOT BETWEEN' | 'IS NULL' | 'IS NOT NULL' | 'LIKE' | 'NOT LIKE'
+      value?: string
+    }>`
+      : ''}
   }
 }
 
